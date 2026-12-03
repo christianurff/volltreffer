@@ -2,9 +2,9 @@
 // Schichten (layers) von hinten nach vorn: base/amp in Bildschirmhöhe, par = Parallaxe (0 = steht still).
 // ground beschreibt das bespielbare Gelände, deco die Dinge, die darauf stehen.
 
-export const FLAT_THEMES = [
+const BASE = [
   {
-    id: 'wiese',
+    id: 'wiese', outfit: 'tirol',
     name: 'Bergwiese',
     mood: 'Morgen in den Alpen',
     sky: [[0, '#79b2de'], [0.55, '#b5d7ec'], [1, '#e9f2e8']],
@@ -29,7 +29,7 @@ export const FLAT_THEMES = [
     ambient: 'birds',
   },
   {
-    id: 'herbst',
+    id: 'herbst', outfit: 'bommel',
     name: 'Herbstwald',
     mood: 'Goldener Nachmittag',
     sky: [[0, '#88add2'], [0.55, '#e2cba6'], [1, '#f6e1bd']],
@@ -53,7 +53,7 @@ export const FLAT_THEMES = [
     ambient: 'birds',
   },
   {
-    id: 'lavendel',
+    id: 'lavendel', outfit: 'beret',
     name: 'Lavendelfeld',
     mood: 'Abend in der Provence',
     sky: [[0, '#97a9db'], [0.5, '#e7bfc0'], [1, '#fbe0c2']],
@@ -75,7 +75,7 @@ export const FLAT_THEMES = [
     ambient: 'crickets',
   },
   {
-    id: 'canyon',
+    id: 'canyon', outfit: 'cowboy',
     name: 'Canyon',
     mood: 'Hitze über roten Felsen',
     sky: [[0, '#7cb0d9'], [0.6, '#ecd2ae'], [1, '#f6ddb6']],
@@ -98,7 +98,7 @@ export const FLAT_THEMES = [
     ambient: 'wind',
   },
   {
-    id: 'kueste',
+    id: 'kueste', outfit: 'souwester',
     name: 'Küste',
     mood: 'Dünen am Meer',
     sky: [[0, '#72b5e0'], [0.6, '#bfe1f1'], [1, '#eef6f2']],
@@ -122,7 +122,7 @@ export const FLAT_THEMES = [
     ambient: 'sea',
   },
   {
-    id: 'kirsche',
+    id: 'kirsche', outfit: 'flowers',
     name: 'Kirschblütental',
     mood: 'Frühling im Tal',
     sky: [[0, '#a5c6e8'], [0.55, '#efd6e2'], [1, '#fbeef0']],
@@ -145,7 +145,7 @@ export const FLAT_THEMES = [
     ambient: 'birds',
   },
   {
-    id: 'polar',
+    id: 'polar', outfit: 'ushanka',
     name: 'Polarnacht',
     mood: 'Nordlicht über dem Schnee',
     night: true,
@@ -172,6 +172,213 @@ export const FLAT_THEMES = [
   },
 ];
 
+
+// Neue Landschaften
+const MORE = [
+  {
+    id: 'savanne',
+    name: 'Savanne',
+    outfit: 'safari',
+    mood: 'Abendsonne über dem Grasland',
+    sky: [[0, '#8fb6d6'], [0.5, '#f2c98e'], [1, '#f9dca8']],
+    sun: { x: 0.3, y: 0.44, r: 0.075, color: '#fff2d0', glow: '#ffbe6e', glowA: 0.6 },
+    clouds: { n: 3, color: '#fff3e2', shade: '#f0cfa3', alpha: 0.7, y: [0.08, 0.24] },
+    birds: '#5a4636',
+    layers: [
+      { kind: 'hills', base: 0.6, amp: 0.1, scale: 1.2, par: 0.03, color: '#dcb994', seed: 81 },
+      { kind: 'hills', base: 0.645, amp: 0.05, scale: 0.8, par: 0.09, color: '#cda06a', trees: { kind: 'acacia', color: '#ad8455', size: 0.05, density: 0.35, spacing: 0.9 }, animals: { kind: 'giraffe', color: '#a47b4c', density: 0.22 }, seed: 82 },
+      { kind: 'hills', base: 0.69, amp: 0.04, scale: 0.5, par: 0.22, color: '#c39352', trees: { kind: 'acacia', color: '#926d3f', size: 0.07, density: 0.3, spacing: 1 }, animals: { kind: 'elephant', color: '#8a6a4c', density: 0.12 }, seed: 83 },
+    ],
+    ground: { top: '#d1a85c', bottom: '#a7783a', rim: '#e6c47e', amp: 0.8 },
+    deco: [
+      { kind: 'drygrass', p: 0.45, color: '#b98f45' },
+      { kind: 'acacia', p: 0.05, color: '#6f7d3a', trunk: '#6b4a2f' },
+      { kind: 'termite', p: 0.03, color: '#b07a45' },
+      { kind: 'rock', p: 0.03, color: '#a68462' },
+      { kind: 'bush', p: 0.04, color: '#7f8a45' },
+    ],
+    particles: { type: 'dust', n: 18, color: '#ffe2b0' },
+    ambient: 'crickets',
+  },
+  {
+    id: 'regenwald',
+    name: 'Regenwald',
+    outfit: 'jungle',
+    mood: 'Dampfiges Grün',
+    sky: [[0, '#7fb9a8'], [0.6, '#c6e3c4'], [1, '#e4f1d8']],
+    sun: { x: 0.7, y: 0.12, r: 0.04, color: '#fffbe8', glow: '#f4ffd8', glowA: 0.45 },
+    clouds: { n: 4, color: '#f4fbf2', shade: '#d5e9d3', alpha: 0.7, y: [0.05, 0.22] },
+    birds: '#3c5a48',
+    parrots: true,
+    layers: [
+      { kind: 'hills', base: 0.6, amp: 0.2, scale: 0.6, par: 0.03, color: '#a9cbb3', mist: '#e4f1d8', seed: 91 },
+      { kind: 'hills', base: 0.65, amp: 0.1, scale: 0.5, par: 0.09, color: '#7fb08f', trees: { kind: 'jungle', color: '#6fa180', size: 0.09, density: 0.95, spacing: 0.35 }, mist: '#d8ead0', seed: 92 },
+      { kind: 'hills', base: 0.69, amp: 0.06, scale: 0.4, par: 0.22, color: '#4f8c64', trees: { kind: 'palm', color: '#467f59', size: 0.09, density: 0.6, spacing: 0.6 }, seed: 93 },
+    ],
+    ground: { top: '#5d9a4c', bottom: '#3e6f33', rim: '#86c068', amp: 1.1 },
+    deco: [
+      { kind: 'fern', p: 0.3, color: '#3f8040' },
+      { kind: 'palm', p: 0.06, color: '#3c8a4c', trunk: '#7a5a3c' },
+      { kind: 'flower', p: 0.12, colors: ['#ff5a5f', '#ffb03a', '#ff7ac8'] },
+      { kind: 'monstera', p: 0.07, color: '#2f7a43' },
+      { kind: 'bush', p: 0.05, color: '#3d7f3e' },
+    ],
+    particles: { type: 'pollen', n: 22, color: '#f3ffd0' },
+    ambient: 'birds',
+  },
+  {
+    id: 'bambus',
+    name: 'Bambuswald',
+    outfit: 'panda',
+    mood: 'Nebel zwischen grünen Halmen',
+    sky: [[0, '#b9d4cf'], [0.6, '#e2ece3'], [1, '#f2f4ea']],
+    sun: { x: 0.78, y: 0.2, r: 0.035, color: '#fffdf2', glow: '#fffbe0', glowA: 0.4 },
+    clouds: { n: 3, color: '#ffffff', shade: '#e5ede8', alpha: 0.7, y: [0.08, 0.26] },
+    birds: '#55675e',
+    layers: [
+      { kind: 'peaks', base: 0.6, amp: 0.3, scale: 0.32, par: 0.03, color: '#c5d6cf', seed: 101 },
+      { kind: 'peaks', base: 0.63, amp: 0.2, scale: 0.26, par: 0.07, color: '#a9c2b8', mist: '#e2ece3', seed: 102 },
+      { kind: 'hills', base: 0.68, amp: 0.05, scale: 0.5, par: 0.2, color: '#8fb39b', trees: { kind: 'bamboo', color: '#7aa686', size: 0.16, density: 0.9, spacing: 0.12 }, seed: 103 },
+    ],
+    ground: { top: '#9cc47c', bottom: '#6f9a55', rim: '#c4e3a0', amp: 0.9 },
+    deco: [
+      { kind: 'bamboo', p: 0.1, color: '#6fa356', color2: '#5b8f45' },
+      { kind: 'grass', p: 0.35, color: '#6f9f4f' },
+      { kind: 'panda', p: 0.012 },
+      { kind: 'rock', p: 0.04, color: '#9aa59b' },
+    ],
+    particles: { type: 'leaf', n: 14, colors: ['#9cc46a', '#b8d987', '#7fae55'] },
+    ambient: 'birds',
+  },
+  {
+    id: 'zauber',
+    name: 'Zauberwald',
+    outfit: 'wizard',
+    mood: 'Leuchtende Pilze in der Dämmerung',
+    night: true,
+    sky: [[0, '#2f3170'], [0.55, '#7c5fa2'], [1, '#dca2b6']],
+    moon: { x: 0.2, y: 0.18, r: 0.032, color: '#fff6e0', glow: '#f0c8ff', glowA: 0.35 },
+    stars: 60,
+    clouds: { n: 3, color: '#b99ad0', shade: '#9a7fb8', alpha: 0.45, y: [0.1, 0.25] },
+    birds: null,
+    layers: [
+      { kind: 'hills', base: 0.6, amp: 0.14, scale: 0.9, par: 0.03, color: '#6c5a9c', seed: 111 },
+      { kind: 'hills', base: 0.65, amp: 0.08, scale: 0.6, par: 0.1, color: '#58488a', trees: { kind: 'giantmush', color: '#6e5598', cap: '#8c62b4', size: 0.08, density: 0.5, spacing: 0.6 }, seed: 112 },
+      { kind: 'hills', base: 0.7, amp: 0.05, scale: 0.45, par: 0.24, color: '#43386e', trees: { kind: 'round', color: '#3a3060', size: 0.07, density: 0.6, spacing: 0.5 }, seed: 113 },
+    ],
+    ground: { top: '#5d7a5a', bottom: '#384c3a', rim: '#86a77a', amp: 1 },
+    deco: [
+      { kind: 'grass', p: 0.3, color: '#4c6a4a' },
+      { kind: 'bigmush', p: 0.06, colors: ['#e8534a', '#f08a3c', '#c05ad0'] },
+      { kind: 'glowmush', p: 0.1, color: '#9ff0e0' },
+      { kind: 'flower', p: 0.08, colors: ['#ffd5f5', '#c8f5ff'] },
+    ],
+    particles: { type: 'firefly', n: 30, color: '#fff7a8' },
+    ambient: 'night',
+  },
+  {
+    id: 'vulkan',
+    name: 'Vulkaninsel',
+    outfit: 'hardhat',
+    mood: 'Es brodelt in der Ferne',
+    sky: [[0, '#5c6f8c'], [0.55, '#d99a7c'], [1, '#f2c39a']],
+    sun: { x: 0.18, y: 0.22, r: 0.035, color: '#fff0d8', glow: '#ffb880', glowA: 0.4 },
+    clouds: { n: 4, color: '#d8c8c0', shade: '#b8a49c', alpha: 0.6, y: [0.06, 0.24] },
+    birds: '#3c3434',
+    layers: [
+      { kind: 'volcano', base: 0.6, amp: 0.34, scale: 2.2, par: 0.025, color: '#6e5a5e', lava: '#ff7a3a', smoke: '#a89a98', seed: 121 },
+      { kind: 'hills', base: 0.65, amp: 0.1, scale: 0.5, par: 0.09, color: '#5a4a50', trees: { kind: 'palm', color: '#4a4448', size: 0.06, density: 0.25, spacing: 0.8 }, seed: 122 },
+      { kind: 'hills', base: 0.7, amp: 0.05, scale: 0.4, par: 0.22, color: '#3f3438', seed: 123 },
+    ],
+    ground: { top: '#4b4044', bottom: '#2e2629', rim: '#6d5d60', amp: 1.15 },
+    deco: [
+      { kind: 'lavarock', p: 0.06, color: '#2c2427', glow: '#ff7a3a' },
+      { kind: 'fern', p: 0.12, color: '#5d8a4a' },
+      { kind: 'pebble', p: 0.2, color: '#3a3033' },
+      { kind: 'steam', p: 0.02 },
+      { kind: 'lavacrack', p: 0.05, color: '#ff8a3a' },
+    ],
+    particles: { type: 'ember', n: 26, color: '#ffb060' },
+    ambient: 'wind',
+  },
+  {
+    id: 'mond',
+    name: 'Mond',
+    outfit: 'astro',
+    mood: 'Die Erde geht auf',
+    night: true,
+    sky: [[0, '#05060c'], [0.6, '#0d1120'], [1, '#1a2030']],
+    planet: { x: 0.72, y: 0.2, r: 0.06 },
+    stars: 220,
+    clouds: { n: 0 },
+    birds: null,
+    layers: [
+      { kind: 'hills', base: 0.6, amp: 0.12, scale: 0.8, par: 0.03, color: '#4a4f5c', craters: '#3e424e', seed: 131 },
+      { kind: 'hills', base: 0.66, amp: 0.07, scale: 0.5, par: 0.1, color: '#6b707c', craters: '#5c616d', seed: 132 },
+      { kind: 'hills', base: 0.7, amp: 0.04, scale: 0.4, par: 0.22, color: '#8a8e98', craters: '#7a7e88', seed: 133 },
+    ],
+    ground: { top: '#b4b7bf', bottom: '#8a8e98', rim: '#d6d8de', amp: 1, noTufts: true },
+    deco: [
+      { kind: 'crater', p: 0.05, color: '#9a9ea8' },
+      { kind: 'rock', p: 0.05, color: '#8e929c' },
+      { kind: 'pebble', p: 0.2, color: '#9ca0aa' },
+      { kind: 'rover', p: 0.006 },
+    ],
+    particles: { type: 'none' },
+    ambient: null,
+  },
+];
+
+const BY_ID = Object.fromEntries([...BASE, ...MORE].map((t) => [t.id, t]));
+
+// Die Route der Wanderung: von den Bergen über Wälder, Wüste und Tropen bis an die Küste
+export const LAND_ORDER = ['wiese', 'kirsche', 'bambus', 'lavendel', 'herbst', 'zauber', 'canyon', 'savanne', 'regenwald', 'vulkan', 'polar', 'mond', 'kueste'];
+export const FLAT_THEMES = LAND_ORDER.map((id) => BY_ID[id]);
+// Reihenfolge der ersten Fassung (für alte Speicherstände)
+export const OLD_ORDER = ['wiese', 'herbst', 'lavendel', 'canyon', 'kueste', 'kirsche', 'polar'];
+
+// Zum Schluss: Floßfahrt über den Fluss bis zum Meer
+export const WATER_THEME = {
+  id: 'floss',
+  name: 'Floßfahrt',
+  outfit: 'captain',
+  mood: 'Den Fluss hinab bis ans Meer',
+  water: true,
+  sky: [[0, '#5fb0e6'], [0.6, '#a9daf2'], [1, '#e6f5f4']],
+  sun: { x: 0.82, y: 0.15, r: 0.042, color: '#fffdf2', glow: '#fff6cf', glowA: 0.55 },
+  clouds: { n: 6, color: '#ffffff', shade: '#dbecf5', alpha: 0.95, y: [0.07, 0.3] },
+  birds: '#4a6070',
+  gulls: true,
+  layers: [
+    { kind: 'hills', base: 0.57, amp: 0.12, scale: 0.9, par: 0.03, color: '#a8c8c8', seed: 141 },
+    { kind: 'hills', base: 0.585, amp: 0.05, scale: 0.55, par: 0.07, color: '#86b48a', trees: { kind: 'round', color: '#73a679', size: 0.035, density: 0.8, spacing: 0.5 }, houses: { color: '#f0e6d8', roof: '#d27a5a', density: 0.08 }, seed: 142 },
+    { kind: 'sea', base: 0.6, par: 0.1, color: '#4fa5d0', far: '#9ed2e6', seed: 143 },
+  ],
+  ground: { water: true, top: '#3f9acb', bottom: '#1f6c9c', rim: '#d4f0fa', sand: '#f0dca8', sandDark: '#dcc286', amp: 0 },
+  deco: [{ kind: 'lily', p: 0.025, color: '#5e9e54' }],
+  particles: { type: 'none' },
+  ambient: 'sea',
+};
+// Abendstimmung am Strand (fürs Nickerchen im Urlaub): gleiche Formen, warme Farben
+export const SUNSET_THEME = {
+  ...WATER_THEME,
+  id: 'abend',
+  sky: [[0, '#3a4a8c'], [0.35, '#9a6aa8'], [0.62, '#f08a7a'], [0.85, '#ffb870'], [1, '#ffe0a0']],
+  sun: { x: 0.7, y: 0.5, r: 0.06, color: '#ffd27a', glow: '#ff9a5a', glowA: 0.75 },
+  clouds: { n: 6, color: '#ffc4b0', shade: '#e8909a', alpha: 0.9, y: [0.07, 0.3] },
+  stars: 40,
+  birds: '#3a2a40',
+  layers: [
+    { ...WATER_THEME.layers[0], color: '#a07a9a' },
+    { ...WATER_THEME.layers[1], color: '#6f7a78', trees: { ...WATER_THEME.layers[1].trees, color: '#5e6a66' }, houses: { color: '#e8c8b0', roof: '#a85a50', density: 0.08 } },
+    { ...WATER_THEME.layers[2], color: '#c08a9a', far: '#f0b49a' },
+  ],
+  ground: { ...WATER_THEME.ground, top: '#7a7fb8', bottom: '#2e3670', rim: '#ffd8c0', sand: '#ecc092', sandDark: '#c99a7a' },
+};
+
+// Alle Abschnitte der Wanderung: Landschaften, dann das Wasser
+export const ROUTE = [...FLAT_THEMES, WATER_THEME];
+
 // Ruhiger Hintergrund für den Zahlenstrahl: hell, fast ohne Landschaft
 export const PLAIN_THEME = {
   id: 'schlicht',
@@ -191,5 +398,6 @@ export const PLAIN_THEME = {
   ambient: null,
 };
 
-// Ziele pro Landschaft auf der Wanderung
-export const TARGETS_PER_LAND = 8;
+// Ziele pro Landschaft auf der Wanderung, Boote auf dem Wasser
+export const TARGETS_PER_LAND = 6;
+export const WATER_TARGETS = 7;

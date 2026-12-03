@@ -3,7 +3,8 @@
 
 import { clamp, lerp, rng, makeNoise, fbm, smooth, css, shade, easeOut } from './util.js';
 
-export const SC = 1.4; // Größe der Figur (Faktor auf Meter)
+import { SC, launchPoint, drawArcher, drawPuff, drawLounger, drawGlass } from './archer.js';
+export { SC, launchPoint, drawArcher, drawPuff, drawLounger, drawGlass };
 const TAU = Math.PI * 2;
 
 // ---------- Kamera ----------
@@ -66,7 +67,37 @@ function drawSky(ctx, W, H, th) {
   ctx.fillRect(0, 0, W, H);
 }
 
+function drawPlanet(ctx, W, H, p, t) {
+  const x = W * p.x, y = H * p.y, r = H * p.r;
+  const g = ctx.createRadialGradient(x, y, r * 0.9, x, y, r * 2.6);
+  g.addColorStop(0, 'rgba(120,180,255,0.3)');
+  g.addColorStop(1, 'rgba(120,180,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(x - r * 3, y - r * 3, r * 6, r * 6);
+  ctx.save();
+  ctx.beginPath(); ctx.arc(x, y, r, 0, TAU);
+  ctx.fillStyle = '#3f7fd6';
+  ctx.fill();
+  ctx.clip();
+  // Kontinente wandern langsam vorbei
+  ctx.fillStyle = '#5fb06a';
+  for (const [u, v, q] of [[0.1, -0.3, 0.45], [0.75, 0.25, 0.38], [-0.55, 0.35, 0.3], [1.3, -0.15, 0.28]]) {
+    const xx = x + (mod(u + t * 0.008 + 1, 2) - 1) * r * 1.5;
+    ctx.beginPath(); ctx.ellipse(xx, y + v * r, q * r, q * r * 0.7, 0.4, 0, TAU); ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  for (const [u, v] of [[-0.3, -0.55], [0.35, 0.05], [-0.1, 0.6]]) {
+    const xx = x + (mod(u + t * 0.012 + 1, 2) - 1) * r * 1.5;
+    ctx.beginPath(); ctx.ellipse(xx, y + v * r, r * 0.42, r * 0.07, -0.1, 0, TAU); ctx.fill();
+  }
+  // Nachtseite
+  ctx.fillStyle = 'rgba(4,8,22,0.6)';
+  ctx.beginPath(); ctx.arc(x + r * 0.55, y + r * 0.25, r * 1.08, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
 function drawCelestial(ctx, W, H, th, t) {
+  if (th.planet) drawPlanet(ctx, W, H, th.planet, t);
   const b = th.sun || th.moon;
   if (!b) return;
   const x = W * b.x, y = H * b.y, r = H * b.r;
@@ -155,7 +186,7 @@ function cloudShape(ctx, x, y, w, puffs) {
 function drawBirds(ctx, W, H, th, t) {
   if (!th.birds) return;
   ctx.strokeStyle = th.birds;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = th.parrots ? 2.4 : 1.4;
   ctx.lineCap = 'round';
   for (let f = 0; f < 2; f++) {
     const period = 38 + f * 17;
@@ -166,7 +197,8 @@ function drawBirds(ctx, W, H, th, t) {
     for (let i = 0; i < 3 + f; i++) {
       const x = bx - i * 16 - (i % 2) * 6, y = by + i * 7 * (i % 2 ? 1 : -0.6);
       const flap = Math.sin(t * 7 + i * 1.3) * 3.5;
-      const s = th.gulls ? 7 : 5;
+      const s = th.gulls ? 7 : th.parrots ? 6 : 5;
+      if (th.parrots) ctx.strokeStyle = ['#e8443a', '#2f8fe0', '#f2c230', '#3fb26a'][(i + f) % 4];
       ctx.beginPath();
       ctx.moveTo(x - s, y - flap);
       ctx.quadraticCurveTo(x - s * 0.4, y - s * 0.4, x, y);
@@ -202,6 +234,17 @@ function layerShape(L, c, u) {
     case 'dunes': {
       const n = fbm(c.n1, u, 2);
       return clamp(n * n * 1.6, 0, 1);
+    }
+    case 'volcano': {
+      let v = 0.08 + 0.06 * fbm(c.n1, u * 1.3, 2);
+      const j0 = Math.floor(u);
+      for (let j = j0 - 1; j <= j0 + 1; j++) {
+        const p = Math.max(0, 1 - Math.abs(u - (j + 0.5)) / 0.62);
+        let h = Math.pow(p, 1.5);
+        if (p > 0.86) h = Math.pow(0.86, 1.5) - (p - 0.86) * 0.35;
+        v = Math.max(v, h);
+      }
+      return v;
     }
     case 'rows': {
       const n = fbm(c.n1, u, 2);
@@ -246,16 +289,73 @@ function drawLayer(ctx, W, H, th, L, c, off, t) {
   }
   // Fläche
   ctx.fillStyle = L.color;
-  ctx.beginPath();
-  ctx.moveTo(-10, H + 5);
   const step = 7;
-  for (let sx = -10; sx <= W + 10; sx += step) ctx.lineTo(sx, yAt(sx));
-  ctx.lineTo(W + 10, H + 5);
-  ctx.closePath();
+  const path = () => {
+    ctx.beginPath();
+    ctx.moveTo(-10, H + 5);
+    for (let sx = -10; sx <= W + 10; sx += step) ctx.lineTo(sx, yAt(sx));
+    ctx.lineTo(W + 10, H + 5);
+    ctx.closePath();
+  };
+  path();
   ctx.fill();
+  // Krater (Mond)
+  if (L.craters) {
+    ctx.save();
+    ctx.clip();
+    const cw = H * 0.09;
+    const i0 = Math.floor((off - 40) / cw), i1 = Math.ceil((off + W + 40) / cw);
+    for (let i = i0; i <= i1; i++) {
+      if (hash(i, L.seed + 41) > 0.55) continue;
+      const x = i * cw + hash(i, L.seed + 42) * cw * 0.6 - off;
+      const y = yAt(x) + H * (0.012 + 0.04 * hash(i, L.seed + 43));
+      const rx = H * (0.012 + 0.02 * hash(i, L.seed + 44));
+      ctx.fillStyle = L.craters;
+      ctx.beginPath(); ctx.ellipse(x, y, rx, rx * 0.3, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.beginPath(); ctx.ellipse(x, y + rx * 0.12, rx, rx * 0.22, 0, 0, Math.PI); ctx.fill();
+    }
+    ctx.restore();
+    path();
+  }
+  // Vulkan: Glut im Krater, Lavastrom, Rauchfahne
+  if (L.kind === 'volcano') {
+    const u0 = Math.floor((off - W) / sc), u1 = Math.ceil((off + 2 * W) / sc);
+    for (let j = u0 - 1; j <= u1; j++) {
+      const sx = (j + 0.5) * sc - off;
+      if (sx < -W * 0.5 || sx > W * 1.5) continue;
+      const yc = H * L.base - H * L.amp * 0.76;
+      const pulse = 0.75 + 0.25 * Math.sin(t * 1.3 + j);
+      const gl = ctx.createRadialGradient(sx, yc, 0, sx, yc, H * 0.09);
+      gl.addColorStop(0, hexA(L.lava, 0.55 * pulse));
+      gl.addColorStop(1, hexA(L.lava, 0));
+      ctx.fillStyle = gl;
+      ctx.fillRect(sx - H * 0.09, yc - H * 0.09, H * 0.18, H * 0.18);
+      ctx.strokeStyle = hexA(L.lava, 0.75);
+      ctx.lineWidth = Math.max(1.5, H * 0.004);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx + H * 0.006, yc + H * 0.004);
+      ctx.quadraticCurveTo(sx + H * 0.03, yc + H * 0.05, sx + H * 0.025, yc + H * 0.1);
+      ctx.quadraticCurveTo(sx + H * 0.02, yc + H * 0.14, sx + H * 0.05, yc + H * 0.17);
+      ctx.stroke();
+      for (let i = 0; i < 7; i++) {
+        const ph = mod(t * 0.06 + i / 7, 1);
+        const r = H * (0.012 + ph * 0.05);
+        const x = sx + Math.sin(ph * 4 + i) * H * 0.012 + ph * H * 0.09;
+        const y = yc - H * 0.01 - ph * H * 0.26;
+        ctx.globalAlpha = 0.42 * (1 - ph) * Math.min(1, ph * 8);
+        ctx.fillStyle = L.smoke;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    path();
+  }
   // Schnee auf Gipfeln
   if (L.snow) {
     ctx.save();
+    path();
     ctx.clip();
     ctx.fillStyle = L.snow;
     const ys = H * L.base - H * L.amp * L.snowAt;
@@ -291,6 +391,16 @@ function drawLayer(ctx, W, H, th, L, c, off, t) {
       const tx = i * cw + hash(i, L.seed + 10) * cw * 0.6 - off;
       const sz = H * T.size * (0.7 + 0.6 * hash(i, L.seed + 11));
       layerTree(ctx, T, tx, yAt(tx) + sz * 0.06, sz, t, i);
+    }
+  }
+  if (L.animals) {
+    const A = L.animals;
+    const cw = H * 0.35;
+    const i0 = Math.floor((off - 80) / cw), i1 = Math.ceil((off + W + 80) / cw);
+    for (let i = i0; i <= i1; i++) {
+      if (hash(i, L.seed + 51) > A.density) continue;
+      const tx = i * cw + hash(i, L.seed + 52) * cw * 0.6 - off;
+      layerAnimal(ctx, A.kind, tx, yAt(tx) + 1, H * 0.026, A.color, t, i, hash(i, L.seed + 53) < 0.5 ? -1 : 1);
     }
   }
   if (L.houses) {
@@ -348,6 +458,45 @@ function drawLayer(ctx, W, H, th, L, c, off, t) {
       ctx.beginPath(); ctx.arc(tx, y - s * 3.65, s * 0.9, 0, TAU); ctx.fill();
     }
   }
+  if (L.mist) {
+    const y0 = H * (L.base - (L.amp || 0) * 0.7), y1 = H * (L.base + 0.03);
+    const g = ctx.createLinearGradient(0, y0, 0, y1);
+    g.addColorStop(0, hexA(L.mist, 0));
+    g.addColorStop(1, hexA(L.mist, 0.62));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y0, W, y1 - y0);
+  }
+}
+
+// Tiere als Silhouetten in der Ferne
+function layerAnimal(ctx, kind, x, y, s, col, t, i, dir) {
+  ctx.fillStyle = col;
+  ctx.strokeStyle = col;
+  ctx.lineCap = 'round';
+  if (kind === 'giraffe') {
+    const bob = Math.sin(t * 0.6 + i) * s * 0.08;
+    ctx.lineWidth = Math.max(1, s * 0.1);
+    ctx.beginPath();
+    for (const lx of [-0.32, -0.2, 0.22, 0.34]) { ctx.moveTo(x + lx * s * dir, y); ctx.lineTo(x + lx * s * 0.9 * dir, y - s * 1.05); }
+    ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(x, y - s * 1.15, s * 0.5, s * 0.25, -0.12 * dir, 0, TAU); ctx.fill();
+    ctx.lineWidth = Math.max(1.4, s * 0.17);
+    ctx.beginPath(); ctx.moveTo(x + s * 0.35 * dir, y - s * 1.2); ctx.lineTo(x + s * 0.72 * dir, y - s * 2.35 + bob); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(x + s * 0.82 * dir, y - s * 2.38 + bob, s * 0.2, s * 0.1, 0.4 * dir, 0, TAU); ctx.fill();
+    ctx.lineWidth = Math.max(1, s * 0.05);
+    ctx.beginPath(); ctx.moveTo(x + s * 0.7 * dir, y - s * 2.45 + bob); ctx.lineTo(x + s * 0.68 * dir, y - s * 2.62 + bob); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x - s * 0.48 * dir, y - s * 1.2); ctx.lineTo(x - s * 0.62 * dir, y - s * 0.75); ctx.stroke();
+  } else if (kind === 'elephant') {
+    const k = s * 1.2;
+    ctx.beginPath(); ctx.ellipse(x, y - k * 0.78, k * 0.78, k * 0.5, 0, 0, TAU); ctx.fill();
+    for (const lx of [-0.5, -0.25, 0.25, 0.5]) ctx.fillRect(x + lx * k * dir - k * 0.11, y - k * 0.6, k * 0.22, k * 0.6);
+    ctx.beginPath(); ctx.arc(x + k * 0.78 * dir, y - k * 0.95, k * 0.36, 0, TAU); ctx.fill();
+    ctx.lineWidth = Math.max(1.4, k * 0.14);
+    const sw = Math.sin(t * 0.8 + i) * k * 0.08;
+    ctx.beginPath(); ctx.moveTo(x + k * 1.0 * dir, y - k * 0.9); ctx.quadraticCurveTo(x + k * 1.25 * dir, y - k * 0.55, x + (k * 1.12 + sw) * dir, y - k * 0.2); ctx.stroke();
+    ctx.lineWidth = Math.max(1, k * 0.05);
+    ctx.beginPath(); ctx.moveTo(x - k * 0.75 * dir, y - k * 0.9); ctx.lineTo(x - k * 0.9 * dir, y - k * 0.55); ctx.stroke();
+  }
 }
 
 function layerTree(ctx, T, x, y, s, t, i) {
@@ -396,6 +545,63 @@ function layerTree(ctx, T, x, y, s, t, i) {
       ctx.fillRect(x + w * 1.3, y - s * 0.72, w * 0.8, s * 0.28);
       break;
     }
+    case 'acacia': {
+      ctx.fillStyle = T.color;
+      ctx.strokeStyle = T.color;
+      ctx.lineWidth = Math.max(1, s * 0.06);
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + s * 0.05, y - s * 0.55); ctx.lineTo(x - s * 0.25, y - s * 0.85); ctx.moveTo(x + s * 0.05, y - s * 0.55); ctx.lineTo(x + s * 0.3, y - s * 0.86); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(x, y - s * 0.9, s * 0.62, s * 0.11, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(x + s * 0.12, y - s * 0.98, s * 0.4, s * 0.09, 0, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'palm': {
+      ctx.strokeStyle = T.color;
+      ctx.lineCap = 'round';
+      const lean = (hash(i, 77) - 0.5) * s * 0.5;
+      const tx = x + lean, ty = y - s;
+      ctx.lineWidth = Math.max(1, s * 0.06);
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + lean * 0.1, y - s * 0.6, tx, ty); ctx.stroke();
+      ctx.lineWidth = Math.max(1, s * 0.07);
+      const sw = Math.sin(t * 1.2 + i) * s * 0.03;
+      for (const [dx, dy] of [[-0.45, 0.15], [-0.3, -0.12], [0.05, -0.2], [0.35, -0.1], [0.48, 0.18]]) {
+        ctx.beginPath(); ctx.moveTo(tx, ty); ctx.quadraticCurveTo(tx + dx * s * 0.6, ty - s * 0.18, tx + dx * s + sw, ty + dy * s); ctx.stroke();
+      }
+      break;
+    }
+    case 'bamboo': {
+      ctx.fillStyle = T.color;
+      for (let q = 0; q < 3; q++) {
+        const bx = x + (q - 1) * s * 0.09;
+        const h = s * (0.75 + 0.35 * hash(i * 3 + q, 81));
+        const sw = Math.sin(t * 0.9 + i + q) * s * 0.015;
+        ctx.beginPath(); ctx.moveTo(bx - s * 0.018, y); ctx.lineTo(bx - s * 0.015 + sw, y - h); ctx.lineTo(bx + s * 0.015 + sw, y - h); ctx.lineTo(bx + s * 0.018, y); ctx.closePath(); ctx.fill();
+        for (let l = 0; l < 3; l++) {
+          const ly = y - h * (0.55 + l * 0.18);
+          ctx.beginPath(); ctx.ellipse(bx + sw + (l % 2 ? 1 : -1) * s * 0.06, ly, s * 0.07, s * 0.016, (l % 2 ? -0.5 : 0.5), 0, TAU); ctx.fill();
+        }
+      }
+      break;
+    }
+    case 'giantmush': {
+      ctx.fillStyle = T.color;
+      ctx.fillRect(x - s * 0.06, y - s * 0.7, s * 0.12, s * 0.7);
+      ctx.fillStyle = T.cap || T.color;
+      ctx.beginPath(); ctx.ellipse(x, y - s * 0.7, s * 0.38, s * 0.24, 0, Math.PI, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.beginPath(); ctx.arc(x - s * 0.12, y - s * 0.8, s * 0.04, 0, TAU); ctx.arc(x + s * 0.1, y - s * 0.86, s * 0.035, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'jungle': {
+      ctx.fillStyle = T.color;
+      ctx.fillRect(x - s * 0.03, y - s * 0.8, s * 0.06, s * 0.8);
+      ctx.beginPath();
+      ctx.arc(x, y - s * 0.92, s * 0.3, 0, TAU);
+      ctx.arc(x - s * 0.3, y - s * 0.78, s * 0.24, 0, TAU);
+      ctx.arc(x + s * 0.32, y - s * 0.8, s * 0.25, 0, TAU);
+      ctx.arc(x + s * 0.05, y - s * 0.66, s * 0.22, 0, TAU);
+      ctx.fill();
+      break;
+    }
     case 'beachgrass': {
       ctx.strokeStyle = T.color;
       ctx.lineWidth = 1.2;
@@ -424,6 +630,102 @@ export class Terrain {
     return a * n * smooth(clamp((x + 6) / 18, 0, 1));
   }
   slope(x) { return (this.h(x + 0.4) - this.h(x - 0.4)) / 0.8; }
+}
+
+// ---------- Wasser (Floßfahrt): Spiegel bei 0, Boote mit Deck, am Ende ein Strand ----------
+export class WaterTerrain {
+  constructor() {
+    this.boats = [];
+    this.beachX = null;
+    this.water = true;
+  }
+  // Grund: tief, nur vor dem Strand steigt er an und kommt bei beachX aus dem Wasser
+  floor(x) {
+    if (this.beachX == null) return -8;
+    const d = x - this.beachX;
+    // flacher Hang vor dem Strand, weiter draußen fällt er steil ab (bis unter den Bildrand)
+    if (d < 0) return Math.max(-80, d * 0.5 - 0.06 * d * d);
+    return 0.9 * smooth(clamp(d / 4, 0, 1)) + 0.12 * Math.sin(d * 0.35) * clamp((d - 4) / 4, 0, 1);
+  }
+  deck(x) {
+    let y = -Infinity;
+    for (const b of this.boats) if (!b.gone && Math.abs(x - b.x) <= b.w) y = Math.max(y, b.deck);
+    return y;
+  }
+  // Worauf ein Pfeil trifft: Wasser, Strand oder Deck
+  h(x) { return Math.max(0, this.floor(x), this.deck(x)); }
+  slope(x) { return (this.h(x + 0.4) - this.h(x - 0.4)) / 0.8; }
+  decoY(x) { return this.floor(x) > -0.4 || this.deck(x) > -1 ? null : 0; }
+}
+
+// Wasserspiegel in Bildschirm-y (mit leichten Wellen)
+export function waterY(cam, x, t) {
+  return cam.sy(0) + Math.sin(x * 1.2 + t * 1.7) * cam.s * 0.035 + Math.sin(x * 0.45 - t * 0.9) * cam.s * 0.03;
+}
+
+function drawWater(ctx, cam, terrain, th, t) {
+  const W = cam.W, H = cam.H, G = th.ground, k = cam.s;
+  const step = 5;
+  const hasBeach = terrain.beachX != null;
+  // Sand: Strand und Hang unter Wasser
+  if (hasBeach && cam.sx(terrain.beachX - 60) < W + 10) {
+    const x0 = Math.max(-10, cam.sx(terrain.beachX - 60));
+    const g = ctx.createLinearGradient(0, cam.sy(1), 0, H);
+    g.addColorStop(0, G.sand);
+    g.addColorStop(1, G.sandDark);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(x0, H + 5);
+    for (let sx = x0; sx <= W + 10; sx += step) ctx.lineTo(sx, Math.min(H + 5, cam.sy(terrain.floor(cam.wx(sx)))));
+    ctx.lineTo(W + 10, H + 5);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Wasser vom Spiegel bis zum Grund
+  const xs1 = hasBeach ? Math.min(W + 10, cam.sx(terrain.beachX)) : W + 10;
+  if (xs1 <= -10) return;
+  const xs = [];
+  for (let sx = -10; sx < xs1; sx += step) xs.push(sx);
+  xs.push(xs1);
+  const surf = (sx) => waterY(cam, cam.wx(sx), t);
+  ctx.beginPath();
+  xs.forEach((sx, i) => (i ? ctx.lineTo(sx, surf(sx)) : ctx.moveTo(sx, surf(sx))));
+  for (let i = xs.length - 1; i >= 0; i--) {
+    const sx = xs[i];
+    const fy = hasBeach ? Math.min(H + 5, cam.sy(terrain.floor(cam.wx(sx)))) : H + 5;
+    ctx.lineTo(sx, Math.max(fy, surf(sx)));
+  }
+  ctx.closePath();
+  const g = ctx.createLinearGradient(0, cam.sy(0), 0, H);
+  g.addColorStop(0, G.top);
+  g.addColorStop(1, G.bottom);
+  ctx.fillStyle = g;
+  ctx.fill();
+  // Lichtstreifen im Wasser
+  ctx.save();
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = Math.max(1, k * 0.05);
+  ctx.lineCap = 'round';
+  const cw = 2.2;
+  const i0 = Math.floor(cam.wx(-20) / cw), i1 = Math.ceil(cam.wx(W + 20) / cw);
+  for (let i = i0; i <= i1; i++) {
+    for (let d = 0; d < 3; d++) {
+      if (hash(i, d * 5 + 11) > 0.5) continue;
+      const x = (i + hash(i, d * 5 + 12)) * cw + Math.sin(t * 0.6 + i + d) * 0.3;
+      const y = cam.sy(-0.35 - d * 1.1 - hash(i, d * 5 + 13) * 0.8);
+      const len = k * (0.4 + hash(i, d * 5 + 14) * 0.8);
+      ctx.beginPath(); ctx.moveTo(cam.sx(x), y); ctx.lineTo(cam.sx(x) + len, y); ctx.stroke();
+    }
+  }
+  ctx.restore();
+  // Schaumkante
+  ctx.strokeStyle = G.rim;
+  ctx.lineWidth = clamp(k * 0.07, 1.5, 3);
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  xs.forEach((sx, i) => (i ? ctx.lineTo(sx, surf(sx)) : ctx.moveTo(sx, surf(sx))));
+  ctx.stroke();
 }
 
 function drawGround(ctx, cam, terrain, th, t) {
@@ -485,7 +787,7 @@ function decoKind(th, r) {
   }
   return null;
 }
-const BIG = new Set(['pine', 'round', 'cypress', 'olive', 'cactus', 'snowpine']);
+const BIG = new Set(['pine', 'round', 'cypress', 'olive', 'cactus', 'snowpine', 'acacia', 'palm', 'bamboo', 'bigmush', 'panda', 'rover']);
 
 function drawDeco(ctx, cam, terrain, th, t, wind, opt) {
   if (!th.deco.length || opt.deco === 'none') return;
@@ -502,7 +804,9 @@ function drawDeco(ctx, cam, terrain, th, t, wind, opt) {
       const x = (i + 0.15 + 0.7 * hash(i, seed + 1)) * CELL;
       if (big && opt.clear && opt.clear.some(([a, b]) => x > a && x < b)) continue;
       const r2 = hash(i, seed + 2);
-      const sx = cam.sx(x), sy = cam.sy(terrain.h(x));
+      const gy = terrain.decoY ? terrain.decoY(x) : terrain.h(x);
+      if (gy == null) continue;
+      const sx = cam.sx(x), sy = cam.sy(gy);
       if (sx < -80 || sx > cam.W + 80) continue;
       decoItem(ctx, d, sx, sy, k, r2, t, wind, i);
     }
@@ -695,6 +999,237 @@ function decoItem(ctx, d, x, y, k, r, t, wind, i) {
       ctx.fillRect(x - k * 0.1, y - h - k * 0.12, k * 0.2, k * 0.22);
       break;
     }
+    case 'acacia': {
+      const h = k * (2.4 + r * 1.1), cw = k * (1.5 + r * 0.5);
+      ctx.strokeStyle = d.trunk;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(2, k * 0.16);
+      ctx.beginPath(); ctx.moveTo(x, y + 1); ctx.lineTo(x + k * 0.15, y - h * 0.55);
+      ctx.lineTo(x - cw * 0.45, y - h * 0.95); ctx.moveTo(x + k * 0.15, y - h * 0.55); ctx.lineTo(x + cw * 0.5, y - h * 0.97); ctx.stroke();
+      ctx.fillStyle = css(shade(d.color, -0.12));
+      ctx.beginPath(); ctx.ellipse(x, y - h, cw, k * 0.34, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = d.color;
+      ctx.beginPath(); ctx.ellipse(x - cw * 0.15, y - h - k * 0.12, cw * 0.8, k * 0.28, 0, 0, TAU); ctx.ellipse(x + cw * 0.35, y - h - k * 0.2, cw * 0.55, k * 0.22, 0, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'termite': {
+      const h = k * (0.9 + r * 0.6);
+      ctx.fillStyle = d.color;
+      ctx.beginPath(); ctx.moveTo(x - k * 0.38, y + 2);
+      ctx.quadraticCurveTo(x - k * 0.25, y - h * 0.5, x - k * 0.08, y - h);
+      ctx.quadraticCurveTo(x + k * 0.02, y - h * 1.05, x + k * 0.08, y - h * 0.75);
+      ctx.quadraticCurveTo(x + k * 0.2, y - h * 0.78, x + k * 0.22, y - h * 0.55);
+      ctx.quadraticCurveTo(x + k * 0.3, y - h * 0.2, x + k * 0.36, y + 2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.1)';
+      ctx.beginPath(); ctx.ellipse(x + k * 0.12, y - h * 0.35, k * 0.12, h * 0.3, 0, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'palm': {
+      const h = k * (3.2 + r * 1.6);
+      const lean = (r - 0.5) * k * 1.6 + wind * k * 0.1;
+      const tx = x + lean, ty = y - h;
+      ctx.strokeStyle = d.trunk;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(2, k * 0.22);
+      ctx.beginPath(); ctx.moveTo(x, y + 1); ctx.quadraticCurveTo(x - lean * 0.2, y - h * 0.55, tx, ty); ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+      ctx.lineWidth = Math.max(1, k * 0.05);
+      for (let q = 1; q < 7; q++) {
+        const u = q / 7, px = (1 - u) * (1 - u) * x + 2 * u * (1 - u) * (x - lean * 0.2) + u * u * tx, py = (1 - u) * (1 - u) * y + 2 * u * (1 - u) * (y - h * 0.55) + u * u * ty;
+        ctx.beginPath(); ctx.moveTo(px - k * 0.1, py); ctx.lineTo(px + k * 0.1, py - k * 0.03); ctx.stroke();
+      }
+      const sw = Math.sin(t * 1.4 + i) * k * 0.12 + wind * k * 0.08;
+      for (const [dx, dy, c2] of [[-1.5, 0.55, 0], [-1.05, -0.3, 1], [-0.1, -0.65, 0], [0.95, -0.35, 1], [1.55, 0.5, 0], [0.45, 0.75, 1], [-0.6, 0.8, 1]]) {
+        ctx.fillStyle = c2 ? css(shade(d.color, -0.12)) : d.color;
+        const ex = tx + dx * k + sw, ey = ty + dy * k;
+        const mx = tx + dx * k * 0.5, my = ty - k * 0.45 + dy * k * 0.2;
+        ctx.beginPath(); ctx.moveTo(tx, ty);
+        ctx.quadraticCurveTo(mx, my - k * 0.22, ex, ey);
+        ctx.quadraticCurveTo(mx, my + k * 0.12, tx, ty + k * 0.05);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#6b4a2c';
+      ctx.beginPath(); ctx.arc(tx - k * 0.12, ty + k * 0.12, k * 0.13, 0, TAU); ctx.arc(tx + k * 0.12, ty + k * 0.14, k * 0.13, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'fern': {
+      ctx.strokeStyle = d.color;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(1.2, k * 0.06);
+      const h = k * (0.5 + r * 0.35);
+      ctx.beginPath();
+      for (let b = -2; b <= 2; b++) {
+        const ex = x + b * h * 0.55 + sway * h, ey = y - h * (1 - Math.abs(b) * 0.28);
+        ctx.moveTo(x, y + 1); ctx.quadraticCurveTo(x + b * h * 0.15, y - h * 0.9, ex, ey);
+      }
+      ctx.stroke();
+      break;
+    }
+    case 'monstera': {
+      ctx.strokeStyle = css(shade(d.color, -0.15));
+      ctx.lineWidth = Math.max(1, k * 0.04);
+      for (const [dx, h, rot] of [[-0.25, 0.75, -0.5], [0.2, 0.95, 0.4], [0.02, 0.55, 0.05]]) {
+        const lx = x + dx * k + sway * k * 0.6, ly = y - h * k;
+        ctx.beginPath(); ctx.moveTo(x, y + 1); ctx.quadraticCurveTo(x + dx * k * 0.3, y - h * k * 0.5, lx, ly + k * 0.1); ctx.stroke();
+        ctx.fillStyle = d.color;
+        ctx.beginPath(); ctx.ellipse(lx, ly, k * 0.42, k * 0.28, rot, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(lx - Math.cos(rot) * k * 0.38, ly - Math.sin(rot) * k * 0.38); ctx.lineTo(lx + Math.cos(rot) * k * 0.38, ly + Math.sin(rot) * k * 0.38); ctx.stroke();
+      }
+      break;
+    }
+    case 'bamboo': {
+      for (let q = 0; q < 4; q++) {
+        const rq = hash(i * 7 + q, 91);
+        const bx = x + (q - 1.5) * k * 0.32;
+        const h = k * (4 + rq * 3.5);
+        const sw = (Math.sin(t * 1.1 + i + q) * 0.04 + wind * 0.02) * h;
+        const w = k * 0.15;
+        ctx.fillStyle = q % 2 ? d.color2 : d.color;
+        ctx.beginPath(); ctx.moveTo(bx - w / 2, y + 1); ctx.lineTo(bx - w / 2 + sw, y - h); ctx.lineTo(bx + w / 2 + sw, y - h); ctx.lineTo(bx + w / 2, y + 1); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = 'rgba(30,50,20,0.35)';
+        ctx.lineWidth = Math.max(1, k * 0.04);
+        for (let n = 1; n * k * 0.75 < h; n++) {
+          const u = (n * k * 0.75) / h;
+          ctx.beginPath(); ctx.moveTo(bx - w / 2 + sw * u, y - n * k * 0.75); ctx.lineTo(bx + w / 2 + sw * u, y - n * k * 0.75); ctx.stroke();
+        }
+        ctx.fillStyle = q % 2 ? d.color : d.color2;
+        for (let l = 0; l < 3; l++) {
+          const u = 0.6 + l * 0.15;
+          const lx = bx + sw * u, ly = y - h * u;
+          const sd = (l + q) % 2 ? 1 : -1;
+          ctx.beginPath(); ctx.ellipse(lx + sd * k * 0.35, ly + k * 0.08, k * 0.38, k * 0.07, sd * 0.35, 0, TAU); ctx.fill();
+        }
+      }
+      break;
+    }
+    case 'panda': {
+      const f = r < 0.5 ? -1 : 1;
+      const s = k * 0.95;
+      const B = '#26262c', Wt = '#f7f6f2';
+      ctx.fillStyle = B;
+      ctx.beginPath(); ctx.ellipse(x - s * 0.25 * f, y - s * 0.12, s * 0.22, s * 0.14, 0, 0, TAU); ctx.ellipse(x + s * 0.28 * f, y - s * 0.12, s * 0.22, s * 0.14, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = Wt;
+      ctx.beginPath(); ctx.ellipse(x, y - s * 0.55, s * 0.45, s * 0.48, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = B;
+      ctx.beginPath(); ctx.ellipse(x, y - s * 0.72, s * 0.46, s * 0.14, 0, 0, TAU); ctx.fill();
+      const chew = Math.sin(t * 5 + i) * s * 0.03;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = B;
+      ctx.lineWidth = s * 0.17;
+      ctx.beginPath(); ctx.moveTo(x + s * 0.25 * f, y - s * 0.7); ctx.lineTo(x + s * 0.4 * f, y - s * 0.98 + chew); ctx.stroke();
+      ctx.strokeStyle = '#7fae55';
+      ctx.lineWidth = s * 0.07;
+      ctx.beginPath(); ctx.moveTo(x + s * 0.2 * f, y - s * 0.6 + chew); ctx.lineTo(x + s * 0.62 * f, y - s * 1.3 + chew); ctx.stroke();
+      const hx = x + s * 0.12 * f, hy = y - s * 1.22;
+      ctx.fillStyle = B;
+      ctx.beginPath(); ctx.arc(hx - s * 0.24, hy - s * 0.25, s * 0.12, 0, TAU); ctx.arc(hx + s * 0.24, hy - s * 0.25, s * 0.12, 0, TAU); ctx.fill();
+      ctx.fillStyle = Wt;
+      ctx.beginPath(); ctx.ellipse(hx, hy, s * 0.36, s * 0.32, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = B;
+      ctx.beginPath(); ctx.ellipse(hx - s * 0.03 + s * 0.14 * f, hy - s * 0.02, s * 0.08, s * 0.11, 0.5 * f, 0, TAU); ctx.ellipse(hx - s * 0.14 * f + s * 0.02, hy - s * 0.02, s * 0.075, s * 0.1, -0.5 * f, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(hx + s * 0.04 * f, hy + s * 0.14, s * 0.06, s * 0.04, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(hx + s * 0.155 * f, hy - s * 0.04, s * 0.025, 0, TAU); ctx.arc(hx - s * 0.1 * f, hy - s * 0.04, s * 0.025, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'bigmush': {
+      const h = k * (1.1 + r * 0.9), cr = k * (0.65 + r * 0.35);
+      ctx.fillStyle = '#efe3cf';
+      ctx.beginPath(); ctx.moveTo(x - k * 0.16, y + 1); ctx.quadraticCurveTo(x - k * 0.1, y - h * 0.6, x - k * 0.12, y - h); ctx.lineTo(x + k * 0.12, y - h); ctx.quadraticCurveTo(x + k * 0.1, y - h * 0.6, x + k * 0.16, y + 1); ctx.fill();
+      const col = d.colors[Math.floor(r * 53) % d.colors.length];
+      const gl = ctx.createRadialGradient(x, y - h, 0, x, y - h, cr * 2.2);
+      gl.addColorStop(0, hexA(col, 0.28));
+      gl.addColorStop(1, hexA(col, 0));
+      ctx.fillStyle = gl;
+      ctx.fillRect(x - cr * 2.2, y - h - cr * 2.2, cr * 4.4, cr * 4.4);
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.ellipse(x, y - h + k * 0.05, cr, cr * 0.72, 0, Math.PI, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      for (const [dx, dy, rr] of [[-0.45, -0.25, 0.12], [0.1, -0.5, 0.15], [0.5, -0.2, 0.1], [-0.1, -0.15, 0.08]]) {
+        ctx.beginPath(); ctx.arc(x + dx * cr, y - h + dy * cr, rr * cr, 0, TAU); ctx.fill();
+      }
+      break;
+    }
+    case 'glowmush': {
+      const a = 0.55 + 0.35 * Math.sin(t * 1.8 + i * 1.3);
+      const gl = ctx.createRadialGradient(x, y - k * 0.15, 0, x, y - k * 0.15, k * 0.7);
+      gl.addColorStop(0, hexA(d.color, 0.45 * a));
+      gl.addColorStop(1, hexA(d.color, 0));
+      ctx.fillStyle = gl;
+      ctx.fillRect(x - k * 0.7, y - k * 0.85, k * 1.4, k * 1.4);
+      for (let q = 0; q < 3; q++) {
+        const mx = x + (q - 1) * k * 0.14, mh = k * (0.12 + ((q + 1) % 3) * 0.06);
+        ctx.fillStyle = '#e8f8f4';
+        ctx.fillRect(mx - k * 0.015, y - mh, k * 0.03, mh);
+        ctx.fillStyle = d.color;
+        ctx.beginPath(); ctx.ellipse(mx, y - mh, k * 0.07, k * 0.05, 0, Math.PI, TAU); ctx.fill();
+      }
+      break;
+    }
+    case 'crater': {
+      const w = k * (0.8 + r * 0.7);
+      ctx.fillStyle = d.color;
+      ctx.beginPath(); ctx.ellipse(x, y + k * 0.06, w, k * 0.13, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.lineWidth = Math.max(1, k * 0.04);
+      ctx.beginPath(); ctx.ellipse(x, y + k * 0.06, w, k * 0.13, 0, 0, Math.PI); ctx.stroke();
+      break;
+    }
+    case 'lavarock': {
+      const w = k * (0.5 + r * 0.5), h = w * 0.6;
+      ctx.fillStyle = d.color;
+      ctx.beginPath(); ctx.moveTo(x - w / 2, y + 2); ctx.lineTo(x - w * 0.35, y - h * 0.8); ctx.lineTo(x, y - h); ctx.lineTo(x + w * 0.4, y - h * 0.6); ctx.lineTo(x + w / 2, y + 2); ctx.closePath(); ctx.fill();
+      const a = 0.6 + 0.3 * Math.sin(t * 2 + i);
+      ctx.strokeStyle = hexA(d.glow, a);
+      ctx.lineWidth = Math.max(1, k * 0.04);
+      ctx.beginPath(); ctx.moveTo(x - w * 0.2, y - h * 0.7); ctx.lineTo(x - w * 0.05, y - h * 0.35); ctx.lineTo(x + w * 0.15, y - h * 0.15); ctx.stroke();
+      break;
+    }
+    case 'lavacrack': {
+      const a = 0.45 + 0.35 * Math.sin(t * 1.6 + i * 2.3);
+      ctx.strokeStyle = hexA(d.color, a);
+      ctx.lineWidth = Math.max(1.4, k * 0.06);
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x - k * 0.4, y + k * 0.12); ctx.lineTo(x - k * 0.1, y + k * 0.2); ctx.lineTo(x + k * 0.15, y + k * 0.14); ctx.lineTo(x + k * 0.45, y + k * 0.24); ctx.stroke();
+      break;
+    }
+    case 'steam': {
+      ctx.fillStyle = 'rgba(30,20,22,0.6)';
+      ctx.beginPath(); ctx.ellipse(x, y + 1, k * 0.2, k * 0.06, 0, 0, TAU); ctx.fill();
+      for (let q = 0; q < 4; q++) {
+        const ph = mod(t * 0.35 + q / 4 + r, 1);
+        ctx.fillStyle = `rgba(240,236,232,${0.35 * (1 - ph)})`;
+        ctx.beginPath(); ctx.arc(x + Math.sin(ph * 5 + q) * k * 0.15 + ph * k * 0.3, y - ph * k * 2.2, k * (0.15 + ph * 0.45), 0, TAU); ctx.fill();
+      }
+      break;
+    }
+    case 'rover': {
+      const s = k * 0.8;
+      ctx.fillStyle = '#5f6470';
+      for (const dx of [-0.55, 0, 0.55]) { ctx.beginPath(); ctx.arc(x + dx * s, y - s * 0.18, s * 0.2, 0, TAU); ctx.fill(); }
+      ctx.fillStyle = '#d9b44a';
+      ctx.fillRect(x - s * 0.7, y - s * 0.62, s * 1.4, s * 0.34);
+      ctx.fillStyle = '#eef0f4';
+      ctx.fillRect(x - s * 0.55, y - s * 0.78, s * 1.0, s * 0.18);
+      ctx.strokeStyle = '#c9ccd4';
+      ctx.lineWidth = Math.max(1, s * 0.05);
+      ctx.beginPath(); ctx.moveTo(x + s * 0.4, y - s * 0.78); ctx.lineTo(x + s * 0.45, y - s * 1.25); ctx.stroke();
+      ctx.fillStyle = '#eef0f4';
+      const tilt = Math.sin(t * 0.7 + i) * 0.4;
+      ctx.beginPath(); ctx.ellipse(x + s * 0.45, y - s * 1.3, s * 0.22, s * 0.08, tilt, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'lily': {
+      ctx.fillStyle = d.color;
+      ctx.beginPath(); ctx.ellipse(x, y + k * 0.03, k * 0.38, k * 0.07, 0, 0, TAU); ctx.fill();
+      if (r > 0.45) {
+        ctx.fillStyle = r > 0.75 ? '#ffd7e6' : '#ffffff';
+        ctx.beginPath(); ctx.ellipse(x + k * 0.05, y - k * 0.05, k * 0.12, k * 0.08, 0, Math.PI, TAU); ctx.fill();
+        ctx.fillStyle = '#ffd84a';
+        ctx.beginPath(); ctx.arc(x + k * 0.05, y - k * 0.07, k * 0.03, 0, TAU); ctx.fill();
+      }
+      break;
+    }
     case 'sparkle': {
       const a = Math.max(0, Math.sin(t * 2.2 + i * 1.9));
       if (a < 0.6) break;
@@ -782,7 +1317,8 @@ export function drawWorld(ctx, cam, opt) {
       }
     });
     ctx.globalAlpha = a;
-    drawGround(ctx, cam, opt.terrain, th, opt.t);
+    if (th.ground.water) drawWater(ctx, cam, opt.terrain, th, opt.t);
+    else drawGround(ctx, cam, opt.terrain, th, opt.t);
     ctx.globalAlpha = a;
     drawDeco(ctx, cam, opt.terrain, th, opt.t, opt.wind || 0, opt);
     if (!opt.noForeground) {
@@ -903,248 +1439,6 @@ export function drawTrail(ctx, cam, pts, alpha, color = '255,255,255') {
   ctx.restore();
 }
 
-// ---------- Schütze: „Bommel“, ein kleiner runder Kerl mit Bommelmütze ----------
-// Schulter und Bogenhand in Figur-Einheiten (mal SC = Meter), Winkel ang im Bogenmaß (0 = waagrecht)
-const SH = [0.06, 0.96];
-const ARM = 0.5;
-export function launchPoint(x, y, face, ang) {
-  return { x: x + face * (SH[0] + Math.cos(ang) * ARM) * SC, y: y + (SH[1] + Math.sin(ang) * ARM) * SC };
-}
-
-const AC = {
-  skin: '#ffd8b6', nose: '#f6ad8e', cheek: 'rgba(255,110,110,0.42)',
-  sweater: '#f5a83a', sweaterDark: '#df8f22', stripe: '#fff3dc',
-  pants: '#40618f', shoe: '#5b3a2b',
-  hat: '#e4473d', hatDark: '#c23a32', band: '#fff4e4', pom: '#fffaf0',
-  scarf: '#2f9f90', scarfDark: '#24806f',
-  bow: '#7a4524', string: '#f6f1e7', eye: '#1e2330',
-};
-
-// pose: { x, y, face, ang, draw (0..1), walk (bool), t, vib, arrow (bool), alpha,
-//         mood ('idle' | 'happy' | 'sad'), moodT (Sekunden seit dem Stimmungswechsel) }
-export function drawArcher(ctx, cam, pose) {
-  const bx = cam.sx(pose.x), by = cam.sy(pose.y);
-  const k = cam.s * SC;
-  const face = pose.face || 1;
-  const t = pose.t || 0;
-  const draw = clamp(pose.draw || 0, 0, 1);
-  const walk = !!pose.walk;
-  const mood = walk ? 'walk' : pose.mood || 'idle';
-  const mt = pose.moodT || 0;
-  const aimFace = draw > 0.15 && !walk;
-  const P = (dx, dy) => [bx + dx * face * k, by - dy * k];
-  const W = (w) => Math.max(1, w * k);
-  const seg = (pts, col, w) => {
-    ctx.strokeStyle = col;
-    ctx.lineWidth = W(w);
-    ctx.beginPath();
-    pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
-    ctx.stroke();
-  };
-  const dot = (p, r, col) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(0.5, r * k), 0, TAU); ctx.fill(); };
-  const ell = (cx, cy, rx, ry, col, rot = 0) => {
-    const p = P(cx, cy);
-    ctx.fillStyle = col;
-    ctx.beginPath(); ctx.ellipse(p[0], p[1], Math.max(0.5, rx * k), Math.max(0.5, ry * k), rot * face, 0, TAU); ctx.fill();
-  };
-  // Bogenstück in Figur-Koordinaten (y nach oben), Winkel in Grad gegen den Uhrzeigersinn
-  const arcPts = (cx, cy, r, a0, a1, n = 10) => {
-    const out = [];
-    for (let i = 0; i <= n; i++) {
-      const a = (lerp(a0, a1, i / n) * Math.PI) / 180;
-      out.push(P(cx + Math.cos(a) * r, cy + Math.sin(a) * r));
-    }
-    return out;
-  };
-
-  // Sprung bei Treffer (ganze Figur), Wippen beim Gehen (nur Oberkörper), sonst Atmen
-  let lift = 0, bob = 0;
-  if (mood === 'happy' && mt < 1.0) lift = Math.abs(Math.sin((mt / 0.42) * Math.PI)) * 0.3 * Math.max(0, 1 - mt / 1.05);
-  if (walk) bob = Math.abs(Math.sin(t * 9)) * 0.07;
-  else bob = Math.sin(t * 2.3) * 0.01;
-  const sad = mood === 'sad' ? easeOut(clamp(mt / 0.35, 0, 1)) : 0;
-  const B = bob + lift - sad * 0.03;
-
-  ctx.save();
-  if (pose.alpha != null) ctx.globalAlpha = pose.alpha;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  // Schatten (wird beim Springen kleiner)
-  ctx.fillStyle = 'rgba(0,0,0,0.16)';
-  ctx.beginPath(); ctx.ellipse(bx, by + 1, 0.36 * k * (1 - lift), 0.055 * k * (1 - lift), 0, 0, TAU); ctx.fill();
-
-  // Schal-Ende flattert nach hinten
-  const flap = walk ? 1.7 : 1;
-  const tail = [];
-  for (let i = 0; i <= 5; i++) {
-    tail.push(P(-0.12 - i * 0.075, 1.05 + B - i * 0.03 + Math.sin(t * 6 * flap - i * 0.9) * 0.022 * i * flap));
-  }
-  seg(tail, AC.scarfDark, 0.085);
-
-  // Köcher auf dem Rücken
-  seg([P(-0.18, 0.62 + B), P(-0.31, 1.06 + B)], '#8a5530', 0.11);
-  ['#ff6a3d', '#ffd23f', '#2ec4b6'].forEach((c, i) => ell(-0.3 - i * 0.03, 1.1 + i * 0.03 + B, 0.035, 0.06, c, -0.4));
-
-  // Beine und Schuhe
-  const sw = walk ? Math.sin(t * 9) * 0.13 : 0;
-  const l1 = walk ? Math.max(0, Math.cos(t * 9)) * 0.07 : 0;
-  const l2 = walk ? Math.max(0, -Math.cos(t * 9)) * 0.07 : 0;
-  const footA = [-0.09 - sw, 0.07 + l1 + lift], footB = [0.1 + sw, 0.07 + l2 + lift];
-  seg([P(-0.08, 0.46 + B), P(...footA)], '#34507a', 0.12);
-  seg([P(0.09, 0.46 + B), P(...footB)], AC.pants, 0.12);
-  ell(footA[0] + 0.04, footA[1] - 0.02, 0.115, 0.065, '#4a2f22');
-  ell(footB[0] + 0.04, footB[1] - 0.02, 0.115, 0.065, AC.shoe);
-
-  // Körper: runder Pulli, unten Hose, ein Streifen
-  const bc = P(0, 0.76 + B);
-  ctx.save();
-  ctx.beginPath(); ctx.ellipse(bc[0], bc[1], 0.27 * k, 0.33 * k, 0, 0, TAU);
-  ctx.fillStyle = AC.sweater; ctx.fill();
-  ctx.clip();
-  const r1 = P(-0.4, 0.62 + B), r2 = P(-0.4, 0.5 + B);
-  ctx.fillStyle = AC.stripe; ctx.fillRect(Math.min(r1[0], bx + 0.4 * k * face), r1[1], 0.8 * k, 0.065 * k);
-  ctx.fillStyle = AC.pants; ctx.fillRect(Math.min(r2[0], bx + 0.4 * k * face), r2[1], 0.8 * k, 0.5 * k);
-  ctx.fillStyle = 'rgba(0,0,0,0.06)';
-  ctx.beginPath(); ctx.ellipse(bc[0] - face * 0.1 * k, bc[1], 0.2 * k, 0.33 * k, 0, 0, TAU); ctx.fill();
-  ctx.restore();
-
-  // Kopf (beim Fehlschuss etwas gesenkt)
-  const hx = 0.04 + sad * 0.02, hy = 1.36 + B - sad * 0.05;
-  ell(hx, hy, 0.31, 0.3, AC.skin);
-  // Schal um den Hals
-  ctx.fillStyle = AC.scarf;
-  const s1 = P(-0.2, 1.1 + B), s2 = P(0.25, 1.0 + B);
-  ctx.beginPath();
-  ctx.ellipse((s1[0] + s2[0]) / 2, (s1[1] + s2[1]) / 2, 0.25 * k, 0.065 * k, 0, 0, TAU);
-  ctx.fill();
-
-  // Mütze mit Bommel (wippt beim Gehen und Springen)
-  const hatC = P(hx, hy + 0.07);
-  ctx.fillStyle = AC.hat;
-  ctx.beginPath(); ctx.ellipse(hatC[0], hatC[1], 0.33 * k, 0.31 * k, 0, Math.PI, TAU); ctx.fill();
-  const sway = Math.sin(t * 2.6) * 0.02 + (walk ? Math.sin(t * 9 + 1) * 0.05 : 0) + (mood === 'happy' ? Math.sin(mt * 14) * 0.05 * Math.max(0, 1 - mt) : 0);
-  const tip = [hx - 0.2 + sway - sad * 0.08, hy + 0.5 - sad * 0.08 + (walk ? bob * 0.4 : 0)];
-  const ta = P(hx - 0.22, hy + 0.28), tb = P(hx + 0.12, hy + 0.36), tc = P(...tip), tm = P(hx - 0.02, hy + 0.55);
-  ctx.beginPath(); ctx.moveTo(ta[0], ta[1]); ctx.quadraticCurveTo(tm[0], tm[1], tc[0], tc[1]); ctx.lineTo(tb[0], tb[1]); ctx.closePath(); ctx.fill();
-  // Rippen auf der Mütze
-  ctx.strokeStyle = AC.hatDark;
-  ctx.lineWidth = W(0.018);
-  for (const dx of [-0.16, -0.05, 0.06, 0.17]) {
-    const p0 = P(hx + dx, hy + 0.12), p1 = P(hx + dx * 0.85, hy + 0.3);
-    ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.stroke();
-  }
-  // Krempe
-  const k0 = P(hx - 0.33, hy + 0.13), k1 = P(hx + 0.33, hy + 0.04);
-  ctx.fillStyle = AC.band;
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(Math.min(k0[0], k1[0]), k0[1] - 0.02 * k, Math.abs(k1[0] - k0[0]), 0.11 * k, 0.05 * k);
-  else ctx.rect(Math.min(k0[0], k1[0]), k0[1] - 0.02 * k, Math.abs(k1[0] - k0[0]), 0.11 * k);
-  ctx.fill();
-  // Bommel
-  dot(tc, 0.105, AC.pom);
-  dot([tc[0] - face * 0.03 * k, tc[1] + 0.03 * k], 0.06, 'rgba(0,0,0,0.06)');
-
-  // Gesicht
-  const ey = hy + 0.01;
-  const eF = [hx + 0.18, ey], eB = [hx + 0.04, ey];
-  const ang0 = pose.ang;
-  const look = aimFace ? [Math.cos(ang0), Math.sin(ang0)] : sad ? [0.6, -0.8] : [1, 0.1];
-  const blink = !aimFace && mood !== 'happy' && mood !== 'walk' && (t % 3.6) < 0.13;
-  const eye = (c, open) => {
-    if (open === 'closed') { seg(arcPts(c[0], c[1] + 0.02, 0.05, 200, 340, 6), AC.eye, 0.022); return; }
-    if (open === 'happy') { seg(arcPts(c[0], c[1] - 0.025, 0.05, 20, 160, 6), AC.eye, 0.025); return; }
-    ell(c[0], c[1], 0.062, 0.078, '#ffffff');
-    dot(P(c[0] + look[0] * 0.022, c[1] + look[1] * 0.025), 0.036, AC.eye);
-    dot(P(c[0] + look[0] * 0.022 + 0.012, c[1] + look[1] * 0.025 + 0.018), 0.012, '#ffffff');
-    if (open === 'droopy') {
-      ctx.fillStyle = AC.skin;
-      const lc = P(c[0], c[1] + 0.035);
-      ctx.beginPath(); ctx.ellipse(lc[0], lc[1], 0.07 * k, 0.05 * k, 0, Math.PI, TAU); ctx.fill();
-      seg([P(c[0] - 0.06, c[1] + 0.035 + (c === eF ? 0 : 0.015)), P(c[0] + 0.06, c[1] + 0.035 + (c === eF ? 0.015 : 0))], AC.eye, 0.016);
-    }
-  };
-  if (mood === 'happy' || mood === 'walk') { eye(eB, 'happy'); eye(eF, 'happy'); }
-  else if (aimFace) { eye(eB, 'closed'); eye(eF, 'open'); }
-  else if (blink) { eye(eB, 'closed'); eye(eF, 'closed'); }
-  else if (sad) { eye(eB, 'droopy'); eye(eF, 'droopy'); }
-  else { eye(eB, 'open'); eye(eF, 'open'); }
-  // Nase und Bäckchen
-  dot(P(hx + 0.29, ey - 0.07), 0.048, AC.nose);
-  ell(hx + 0.17, ey - 0.12, 0.05, 0.03, AC.cheek);
-  // Mund
-  const mx = hx + 0.19, my = ey - 0.18;
-  if (mood === 'happy' || mood === 'walk') {
-    ctx.fillStyle = '#7a2a2a';
-    ctx.beginPath();
-    arcPts(mx, my + 0.03, 0.07, 180, 360, 12).forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
-    ctx.closePath(); ctx.fill();
-    ell(mx + 0.01, my - 0.02, 0.035, 0.018, '#ff8a8a');
-  } else if (aimFace) {
-    seg([P(mx - 0.06, my + 0.01), P(mx + 0.05, my + 0.01)], AC.eye, 0.018);
-    ell(mx + 0.05, my - 0.02, 0.03, 0.035, '#ff7f86', 0.4);
-  } else if (sad) {
-    seg(arcPts(mx, my - 0.05, 0.055, 30, 150, 8), AC.eye, 0.02);
-  } else {
-    seg(arcPts(mx, my + 0.04, 0.055, 210, 330, 8), AC.eye, 0.02);
-  }
-
-  // Arme und Bogen
-  let ang = pose.ang;
-  if (mood === 'happy') ang = lerp(ang, -0.35, easeOut(clamp(mt / 0.3, 0, 1)));
-  if (sad) ang = lerp(ang, -0.8, sad);
-  const sh = [SH[0], SH[1] + B];
-  const dir = [Math.cos(ang), Math.sin(ang)];
-  const perp = [-Math.sin(ang), Math.cos(ang)];
-  const bh = [sh[0] + dir[0] * ARM, sh[1] + dir[1] * ARM];
-  const back = 0.08 + 0.1 * draw;
-  const BL = 0.55;
-  const tipT = [bh[0] + perp[0] * BL - dir[0] * back, bh[1] + perp[1] * BL - dir[1] * back];
-  const tipB = [bh[0] - perp[0] * BL - dir[0] * back, bh[1] - perp[1] * BL - dir[1] * back];
-  let nock = [bh[0] - dir[0] * (0.1 + 0.42 * draw), bh[1] - dir[1] * (0.1 + 0.42 * draw)];
-  if (pose.vib > 0) {
-    const v = Math.sin(t * 60) * pose.vib * 0.05;
-    nock = [nock[0] + dir[0] * v, nock[1] + dir[1] * v];
-  }
-  // Bogenarm
-  seg([P(...sh), P(...bh)], AC.sweaterDark, 0.095);
-  // Bogen und Sehne
-  const ctl = [bh[0] + dir[0] * 0.2, bh[1] + dir[1] * 0.2];
-  ctx.strokeStyle = AC.bow;
-  ctx.lineWidth = W(0.06);
-  const a = P(...tipT), b = P(...ctl), c = P(...tipB);
-  ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.quadraticCurveTo(b[0], b[1], c[0], c[1]); ctx.stroke();
-  const n = P(...nock);
-  ctx.strokeStyle = AC.string;
-  ctx.lineWidth = Math.max(1, 0.018 * k);
-  ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(n[0], n[1]); ctx.lineTo(c[0], c[1]); ctx.stroke();
-  // Zieharm: zieht die Sehne, jubelt beim Treffer
-  const sh2 = [sh[0] - 0.06, sh[1] - 0.02];
-  if (mood === 'happy') {
-    const wave = Math.sin(mt * 16) * 0.05;
-    const hand = [-0.08 + wave, 1.62 + B];
-    seg([P(...sh2), P(-0.2, 1.2 + B), P(...hand)], AC.sweater, 0.09);
-    dot(P(...hand), 0.055, AC.skin);
-  } else {
-    const elbow = [nock[0] - dir[0] * 0.1 + perp[0] * 0.12, nock[1] - dir[1] * 0.1 + perp[1] * 0.12];
-    seg([P(...sh2), P(...elbow), P(...nock)], AC.sweater, 0.09);
-    dot(P(...nock), 0.05, AC.skin);
-  }
-  dot(P(...bh), 0.05, AC.skin);
-  // Pfeil auf der Sehne
-  if (pose.arrow) {
-    const tipA = [nock[0] + dir[0] * 0.74, nock[1] + dir[1] * 0.74];
-    seg([P(...nock), P(...tipA)], '#26222b', 0.022);
-    const f1 = [nock[0] + dir[0] * 0.15, nock[1] + dir[1] * 0.15];
-    ctx.fillStyle = '#ff6a3d';
-    const ox = perp[0] * 0.05, oy = perp[1] * 0.05;
-    const pa = P(...nock), pb = P(...f1), pc = P(f1[0] + ox, f1[1] + oy), pd = P(nock[0] + ox * 1.6, nock[1] + oy * 1.6);
-    ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.lineTo(pc[0], pc[1]); ctx.lineTo(pd[0], pd[1]); ctx.closePath(); ctx.fill();
-    seg([P(...tipA), P(tipA[0] + dir[0] * 0.07, tipA[1] + dir[1] * 0.07)], '#c9ced6', 0.035);
-  }
-  ctx.restore();
-}
-
 // ---------- Partikel (Bildschirmraum) ----------
 export class Particles {
   constructor(th) {
@@ -1170,6 +1464,8 @@ export class Particles {
       case 'leaf': p.s = 3 + r() * 3; p.vy = 18 + r() * 22; break;
       case 'petal': p.s = 2.5 + r() * 2; p.vy = 10 + r() * 16; break;
       case 'dust': p.s = 1 + r() * 1.6; p.vy = (r() - 0.5) * 6; break;
+      case 'firefly': p.s = 1.4 + r() * 1.4; p.vy = (r() - 0.5) * 10; p.y = H * (0.35 + r() * 0.6); break;
+      case 'ember': p.s = 0.9 + r() * 1.4; p.vy = -(14 + r() * 26); if (top) p.y = H + 8; break;
       default: p.s = 1 + r() * 1.8; p.vy = (r() - 0.5) * 6;
     }
     return p;
@@ -1185,11 +1481,12 @@ export class Particles {
     for (const p of this.list) {
       p.ph += dt * 2;
       p.rot += p.vr * dt;
-      const drift = d.type === 'dust' ? 30 : d.type === 'snow' ? 8 : 6;
+      const drift = d.type === 'dust' ? 30 : d.type === 'snow' ? 8 : d.type === 'firefly' ? 0 : 6;
       p.x += (wind * 9 + drift + Math.sin(p.ph) * 8) * dt * p.z - dxPx * 0.4 * p.z;
-      p.y += p.vy * dt * p.z + (d.type === 'leaf' || d.type === 'petal' ? Math.sin(p.ph * 1.3) * 14 * dt : 0);
+      p.y += p.vy * dt * p.z + (d.type === 'leaf' || d.type === 'petal' ? Math.sin(p.ph * 1.3) * 14 * dt : d.type === 'firefly' ? Math.sin(p.ph * 0.7) * 12 * dt : 0);
+      if (d.type === 'firefly' && (p.y < H * 0.3 || p.y > H)) p.vy = -p.vy;
       if (p.y > H + 12) this.spawn(p, W, H, true);
-      if (p.y < -14) p.y = H + 10;
+      if (p.y < -14) { if (d.type === 'ember') this.spawn(p, W, H, true); else p.y = H + 10; }
       if (p.x > W + 14) p.x -= W + 28;
       if (p.x < -14) p.x += W + 28;
     }
@@ -1202,6 +1499,15 @@ export class Particles {
       if (d.type === 'leaf' || d.type === 'petal') {
         ctx.globalAlpha = 0.85;
         ctx.beginPath(); ctx.ellipse(p.x, p.y, p.s * p.z, p.s * 0.45 * p.z, p.rot, 0, TAU); ctx.fill();
+      } else if (d.type === 'firefly') {
+        const a = Math.max(0, Math.sin(p.ph * 0.9)) ** 2;
+        ctx.globalAlpha = 0.18 * a;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.s * 4 * p.z, 0, TAU); ctx.fill();
+        ctx.globalAlpha = 0.9 * a;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.s * p.z, 0, TAU); ctx.fill();
+      } else if (d.type === 'ember') {
+        ctx.globalAlpha = 0.45 + 0.4 * Math.sin(p.ph * 3) ** 2;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.s * p.z, 0, TAU); ctx.fill();
       } else {
         ctx.globalAlpha = d.type === 'snow' ? 0.85 : 0.35 + 0.35 * Math.sin(p.ph * 1.7) ** 2;
         ctx.beginPath(); ctx.arc(p.x, p.y, p.s * p.z, 0, TAU); ctx.fill();

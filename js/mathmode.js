@@ -1,7 +1,8 @@
 // Rechenmodus „Zahlenstrahl“: eine Wanderung über einen langen Zahlenstrahl in der Landschaft.
-// Der Strahl liegt auf den Hügeln, man sieht immer nur einen Ausschnitt. Gezielt wird wie auf
-// der Wanderung (halten spannt, der Bogen hebt sich langsam, loslassen schießt). Erst nach einem
-// Treffer geht der Schütze zur Landestelle und schießt von dort weiter.
+// Der Strahl liegt auf den Hügeln, man sieht immer nur einen Ausschnitt. Anders als auf der
+// Wanderung steht der Bogen fest in der richtigen Richtung: Halten zählt die Weite gleichmäßig
+// hoch (Zahl für Zahl), Loslassen schießt – und der Pfeil landet genau auf der Zahl, die gerade
+// angezeigt wird. Erst nach einem Treffer geht der Schütze zur Landestelle und schießt weiter.
 //
 // Beschriftung „halbleer“: nur Markierungspunkte und wenige Ankerzahlen. Wo ein Pfeil landet,
 // erscheint die Zahl. Ziel „Erst schätzen“: Vor dem Schuss tippt man, wo die Zielzahl liegt –
@@ -10,7 +11,7 @@
 
 import { FLAT_THEMES, PLAIN_THEME } from './flatthemes.js';
 import { Terrain, Particles } from './flat.js';
-import { Journey, tensionOf } from './journey.js';
+import { Journey } from './journey.js';
 import { clamp, lerp } from './util.js';
 
 const TAU = Math.PI * 2;
@@ -23,12 +24,14 @@ const FONT = 'ui-rounded, "SF Pro Rounded", system-ui, sans-serif';
 //   step: kleinster Schritt · u: Meter pro Einheit · fine/mid/label: Striche und Zahlen (voll)
 //   dot/dotMid/anchor/strong: kleine und größere Punkte, beschriftete und hervorgehobene Zahlen (halbleer)
 //   minJ/maxJ: Sprungweiten · est: Schätz-Toleranz · big: Stufe für die Zerlegung im Tipp
+//   rate: so viele Schritte zählt die Weite beim Halten pro Sekunde hoch
 const CFG = {
-  10: { step: 1, u: 5.0, fine: 1, mid: 5, label: 1, dot: 1, dotMid: 5, anchor: 5, strong: 10, minJ: 2, maxJ: 6, est: 1, big: 5 },
-  20: { step: 1, u: 3.6, fine: 1, mid: 5, label: 1, dot: 1, dotMid: 5, anchor: 5, strong: 10, minJ: 3, maxJ: 9, est: 1, big: 10 },
-  100: { step: 1, u: 1.1, fine: 1, mid: 5, label: 10, dot: 5, dotMid: 10, anchor: 10, strong: 50, minJ: 10, maxJ: 30, est: 4, big: 10 },
-  1000: { step: 10, u: 0.11, fine: 10, mid: 50, label: 100, dot: 50, dotMid: 100, anchor: 100, strong: 500, minJ: 100, maxJ: 300, est: 40, big: 100 },
+  10: { step: 1, u: 5.0, fine: 1, mid: 5, label: 1, dot: 1, dotMid: 5, anchor: 5, strong: 10, minJ: 2, maxJ: 6, est: 1, big: 5, rate: 2.2 },
+  20: { step: 1, u: 3.6, fine: 1, mid: 5, label: 1, dot: 1, dotMid: 5, anchor: 5, strong: 10, minJ: 3, maxJ: 9, est: 1, big: 10, rate: 2.8 },
+  100: { step: 1, u: 1.1, fine: 1, mid: 5, label: 10, dot: 5, dotMid: 10, anchor: 10, strong: 50, minJ: 10, maxJ: 30, est: 4, big: 10, rate: 8 },
+  1000: { step: 10, u: 0.11, fine: 10, mid: 50, label: 100, dot: 50, dotMid: 100, anchor: 100, strong: 500, minJ: 100, maxJ: 300, est: 40, big: 100, rate: 8 },
 };
+const FIX_ANG = (40 * Math.PI) / 180; // fester Abschusswinkel im Zahlenstrahl
 
 // Zerlegung eines Sprungs in Teilsprünge (schrittweise über die nächste glatte Zahl)
 export function splitJump(from, to, big) {
@@ -125,10 +128,9 @@ export class MathMode extends Journey {
     this.face = settings.dir === 'back' ? -1 : 1;
     this.newPass(true);
     this.zone = { x: this.ax + this.face * 20, w: 2, c: 0.5, born: 0 };
-    this.mid = (42 * Math.PI) / 180;
-    this.amp = (15 * Math.PI) / 180;
-    this.period = 7;
-    this.ang = this.restAng();
+    this.fixedAng = FIX_ANG;
+    this.vCache = new Map();
+    this.ang = FIX_ANG;
     this.relAng = this.ang;
     this.cam.x = this.ax + this.face * 14;
     this.cam.s = 0;
@@ -179,12 +181,10 @@ export class MathMode extends Journey {
       }
     }
     this.face = dir;
-    // Schwierigkeit wie auf der Wanderung: Bogenbewegung und Trefferfenster
+    // Breite des Zielbereichs wie auf der Wanderung (passt sich an)
     const D = this.diff();
-    this.mid = D.mid;
-    this.amp = D.amp;
-    this.period = D.period;
     this.wind = 0;
+    this.power = 1;
     // Trefferbereich in Metern wie auf der Wanderung, mindestens die ganze Zielzahl
     const w = Math.max(D.w, st * c.u * 0.55);
     const maxB = Math.min(c.maxJ, this.space(dir));
@@ -195,15 +195,7 @@ export class MathMode extends Journey {
       B = Math.round(ri(c.minJ, Math.max(c.minJ, maxB)) / st) * st;
       if (B !== this.B || maxB <= c.minJ) break;
     }
-    const x = this.X(this.S + dir * B);
-    let bestP = 1, bestWin = -1, chosen = null;
-    for (let p = 1; p >= 0.45; p -= 0.05) {
-      this.power = p;
-      const win = this.hitWindow(this.landingTable(), x, w * 0.85);
-      if (win >= D.minWin && win <= D.maxWin) { chosen = p; break; }
-      if (win > bestWin) { bestWin = win; bestP = p; }
-    }
-    this.power = chosen ?? bestP;
+    this.vCache = new Map();
     this.dir = dir;
     this.B = B;
     this.Z = this.S + dir * B;
@@ -219,7 +211,7 @@ export class MathMode extends Journey {
     this.ghost = null;
     this.nextGhost = null;
     this.setMood('idle');
-    this.ang = this.restAng();
+    this.ang = FIX_ANG;
     if (this.st.flow === 'calc') {
       this.phase = 'calc';
       this.phaseT = 0;
@@ -420,7 +412,6 @@ export class MathMode extends Journey {
       this.missStreak++;
       this.triesHere++;
       this.level = Math.max(0, this.level - 1.5);
-      this.period = Math.max(this.period, this.diff().period);
       this.nextGhost = this.lastTrail;
       this.setMood('sad');
       a.sound.ground();
@@ -502,16 +493,43 @@ export class MathMode extends Journey {
     return h === 'full' ? 1 : h === 'part' ? 0.35 : 0;
   }
 
-  // „Weite zählt mit“: Sprungweite, die der Pfeil beim Loslassen jetzt fliegen würde
+  // Sprungweite beim Loslassen: zählt beim Halten gleichmäßig hoch, mit einem Schritt beginnend.
+  // Über das Ende des Strahls hinaus geht es nur wenige Schritte.
   countNow() {
-    const x = this.sim(this.ang, this.vOf(tensionOf(this.hold)), this.wind);
-    return Math.max(0, (this.numAt(x) - this.S) * this.face);
+    const c = this.cfg;
+    const maxSteps = Math.round(this.space(this.face) / c.step) + 3;
+    const steps = Math.min(maxSteps, 1 + Math.floor(this.hold * c.rate));
+    return steps * c.step;
+  }
+
+  // Abschussgeschwindigkeit, mit der der Pfeil genau bei Startzahl ± n landet (über die Hügel hinweg)
+  vFor(n) {
+    let v = this.vCache.get(n);
+    if (v != null) return v;
+    const tx = this.X(this.S + this.face * n);
+    let lo = 0.5, hi = 80;
+    for (let i = 0; i < 28; i++) {
+      const mid = (lo + hi) / 2;
+      if ((this.sim(FIX_ANG, mid, 0) - tx) * this.face < 0) lo = mid; else hi = mid;
+    }
+    v = (lo + hi) / 2;
+    this.vCache.set(n, v);
+    return v;
+  }
+
+  aimV() { return this.vFor(this.countNow()); }
+  drawFrac() { return this.holding ? clamp(0.12 + (0.88 * this.countNow()) / (this.cfg.maxJ * 1.1), 0, 1) : 0; }
+  aimHint() {
+    return this.st.help === 'count'
+      ? 'Gedrückt halten: Die Weite zählt hoch. Bei der richtigen Zahl loslassen. (Leertaste geht auch)'
+      : 'Gedrückt halten: Je länger, desto weiter fliegt der Pfeil. Loslassen schießt. (Leertaste geht auch)';
   }
 
   shoot() {
-    this.shotCount = this.st.help === 'count' ? this.countNow() : null;
+    const n = this.countNow();
+    this.shotCount = this.st.help === 'count' ? n : null;
     this.shotAt = this.time;
-    super.shoot();
+    this.fire(FIX_ANG, this.vFor(n), this.drawFrac());
   }
 
   update(dt) {

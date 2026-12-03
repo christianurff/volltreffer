@@ -157,6 +157,96 @@ export class Sound {
     this.tone({ f: 260, f2: 180, dur: 0.3, type: 'triangle', gain: 0.1 });
   }
 
+  // Pfeil fällt ins Wasser
+  splash() {
+    this.noise({ dur: 0.5, type: 'lowpass', f: 2400, f2: 280, gain: 0.32, attack: 0.008 });
+    this.noise({ dur: 0.22, type: 'bandpass', f: 1100, f2: 600, q: 0.9, gain: 0.16, at: 0.04 });
+    this.tone({ f: 420, f2: 900, dur: 0.12, type: 'sine', gain: 0.05, at: 0.02 });
+  }
+  // Umziehen: kleine Wolke mit Glitzer
+  poof() {
+    this.noise({ dur: 0.35, type: 'bandpass', f: 1800, f2: 600, q: 0.7, gain: 0.22, attack: 0.02 });
+    this.tone({ f: 660, f2: 1320, dur: 0.18, gain: 0.07, at: 0.05 });
+    this.tone({ f: 990, f2: 1760, dur: 0.16, gain: 0.05, at: 0.13 });
+  }
+  // Sprung aufs nächste Boot
+  hop() {
+    this.tone({ f: 280, f2: 620, dur: 0.16, type: 'triangle', gain: 0.1 });
+  }
+  // Ziel erreicht: kleine Fanfare
+  fanfare() {
+    [[523, 0], [659, 0.14], [784, 0.28], [1047, 0.44]].forEach(([f, at], i) => {
+      this.tone({ f, dur: i === 3 ? 0.9 : 0.22, type: 'triangle', gain: 0.12, at });
+      this.tone({ f: f * 2, dur: i === 3 ? 0.7 : 0.16, type: 'sine', gain: 0.03, at });
+    });
+  }
+
+  // ---------- Urlaub am Strand ----------
+  bell() {
+    this.tone({ f: 1568, dur: 0.6, type: 'sine', gain: 0.1 });
+    this.tone({ f: 2350, dur: 0.4, type: 'sine', gain: 0.04, at: 0.01 });
+    this.tone({ f: 1568, dur: 0.5, type: 'sine', gain: 0.07, at: 0.16 });
+  }
+  slurp() {
+    this.noise({ dur: 0.32, type: 'bandpass', f: 900, f2: 2600, q: 4, gain: 0.16, attack: 0.03 });
+    this.noise({ dur: 0.18, type: 'bandpass', f: 1400, f2: 3200, q: 5, gain: 0.1, at: 0.22 });
+  }
+  ahh() {
+    this.tone({ f: 330, f2: 250, dur: 0.6, type: 'triangle', gain: 0.06, attack: 0.05 });
+    this.tone({ f: 660, f2: 500, dur: 0.5, type: 'sine', gain: 0.03, attack: 0.05 });
+  }
+  bigSplash() {
+    this.noise({ dur: 0.9, type: 'lowpass', f: 3000, f2: 220, gain: 0.4, attack: 0.01 });
+    this.noise({ dur: 0.4, type: 'bandpass', f: 1300, f2: 500, q: 0.8, gain: 0.2, at: 0.05 });
+    this.tone({ f: 300, f2: 120, dur: 0.25, type: 'sine', gain: 0.08 });
+  }
+  shake() {
+    for (let i = 0; i < 4; i++) this.noise({ dur: 0.08, type: 'highpass', f: 3000, gain: 0.07, at: i * 0.09 });
+  }
+  scrape() {
+    for (let i = 0; i < 3; i++) this.noise({ dur: 0.16, type: 'bandpass', f: 2200, f2: 1400, q: 1.2, gain: 0.12, at: i * 0.3, attack: 0.02 });
+  }
+  thud() {
+    this.tone({ f: 140, f2: 60, dur: 0.3, type: 'sine', gain: 0.22 });
+    this.noise({ dur: 0.45, type: 'lowpass', f: 900, f2: 200, gain: 0.25 });
+  }
+  boing(hi = 1) {
+    this.tone({ f: 260 * hi, f2: 520 * hi, dur: 0.16, type: 'sine', gain: 0.12 });
+  }
+  snore() {
+    this.noise({ dur: 1.0, type: 'lowpass', f: 300, f2: 500, gain: 0.12, attack: 0.4 });
+    this.tone({ f: 70, f2: 85, dur: 0.9, type: 'sawtooth', gain: 0.012, attack: 0.4 });
+  }
+  // Fröhliche Strandmelodie (Steel-Drum-artig), Dauer in Sekunden zurück
+  tune() {
+    if (!this.ctx) return 0;
+    const b = 0.21; // Achtel
+    const N = { G3: 196, C4: 262, D4: 294, E4: 330, F4: 349, G4: 392, A4: 440, B4: 494, C5: 523, D5: 587, E5: 659, G5: 784 };
+    const mel = [
+      ['E4', 1], ['G4', 1], ['C5', 2], ['A4', 1], ['C5', 1], ['G4', 2],
+      ['F4', 1], ['A4', 1], ['D5', 2], ['C5', 1], ['B4', 1], ['G4', 2],
+      ['E4', 1], ['G4', 1], ['C5', 2], ['E5', 1], ['D5', 1], ['C5', 2],
+      ['A4', 1], ['B4', 1], ['C5', 1], ['D5', 1], ['C5', 4],
+    ];
+    let at = 0;
+    for (const [n, d] of mel) {
+      const f = N[n];
+      this.tone({ f, dur: Math.min(0.5, d * b + 0.12), type: 'sine', gain: 0.11, at });
+      this.tone({ f: f * 2.01, dur: 0.12, type: 'sine', gain: 0.03, at });
+      this.tone({ f: f * 3, dur: 0.06, type: 'triangle', gain: 0.015, at });
+      at += d * b;
+    }
+    // Bass und leises Schlagwerk im Takt
+    const bass = ['C4', 'C4', 'F4', 'G4', 'C4', 'C4', 'F4', 'C4'];
+    for (let i = 0; i < 8; i++) {
+      const f = N[bass[i]] / 2;
+      this.tone({ f, dur: 0.3, type: 'triangle', gain: 0.1, at: i * b * 4 });
+      this.tone({ f: f * 1.5, dur: 0.2, type: 'triangle', gain: 0.05, at: i * b * 4 + b * 2 });
+    }
+    for (let i = 0; i < 32; i++) this.noise({ dur: 0.05, type: 'highpass', f: 6000, gain: i % 2 ? 0.03 : 0.05, at: i * b });
+    return at;
+  }
+
   star(i) {
     this.tone({ f: 660 * Math.pow(1.26, i), dur: 0.45, type: 'sine', gain: 0.14 });
     this.tone({ f: 1320 * Math.pow(1.26, i), dur: 0.3, type: 'sine', gain: 0.05 });
@@ -173,7 +263,7 @@ export class Sound {
     this.lastAmb = kind;
     if (!this.ctx) { this.pendingAmb = kind; return; }
     this.stopAmbient();
-    if (!this.ambOn) return;
+    if (!this.ambOn || !kind) return;
     const ctx = this.ctx;
     const bus = ctx.createGain();
     bus.gain.value = 0;

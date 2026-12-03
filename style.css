@@ -482,4 +482,68 @@ input[type='range'] { accent-color: var(--accent); width: 180px; }
 .jcard .lc-body { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .jcard .j-go { margin-top: 6px; }
 .j-lock { font-size: 13px; opacity: 0.7; margin-top: 6px; }
-.j-lock::before { content: '🔒 '; }
+.j-lock::before {
+  content: '';
+  display: inline-block;
+  width: 0.95em;
+  height: 0.95em;
+  margin-right: 0.35em;
+  vertical-align: -0.12em;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 7.5V5.2a3 3 0 0 1 6 0v2.3' stroke='black' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3Crect x='3' y='7' width='10' height='8' rx='2.2'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 7.5V5.2a3 3 0 0 1 6 0v2.3' stroke='black' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3Crect x='3' y='7' width='10' height='8' rx='2.2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.sb-s .lock { width: 14px; height: 14px; vertical-align: -2px; }
+
+/* ---------- Urlaub am Strand ---------- */
+.vac {
+  position: absolute;
+  left: 50%;
+  bottom: calc(14px + var(--safe-b));
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 26px;
+  background: var(--glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: auto;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
+  animation: vac-in 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+@keyframes vac-in { from { opacity: 0; transform: translate(-50%, 30px); } }
+.vac-b {
+  width: clamp(54px, 10.5vw, 84px);
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 64px;
+  border: 0;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ink);
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 2px;
+  cursor: pointer;
+  transition: transform 0.15s, opacity 0.2s, background 0.2s;
+  -webkit-tap-highlight-color: transparent;
+}
+.vac-b:active { transform: scale(0.94); }
+.vac-b .vi { display: block; width: clamp(28px, 4.8vw, 38px); height: clamp(28px, 4.8vw, 38px); }
+.vac-b .vi svg { display: block; width: 100%; height: 100%; }
+.vac-b .vl { font-size: clamp(10px, 1.6vw, 12.5px); font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.vac-b:disabled { opacity: 0.45; cursor: default; }
+.vac-b.on { opacity: 1; background: #ffe7a8; box-shadow: 0 0 0 3px #ffc428; }
+.vac-b.done { background: linear-gradient(180deg, #ff9246, #ff6a24); color: #fff; }
+.vac-on .hint { bottom: calc(110px + var(--safe-b)); }
+@media (max-width: 560px) {
+  .vac { gap: 5px; padding: 6px; border-radius: 20px; }
+  .vac-b { min-height: 56px; border-radius: 15px; }
+}

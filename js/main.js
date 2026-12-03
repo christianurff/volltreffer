@@ -7,8 +7,9 @@ import { Sound } from './audio.js';
 import { clamp, lerp, easeInOut, easeOut } from './util.js';
 import { MathMode } from './mathmode.js';
 import { Journey } from './journey.js';
-import { FLAT_THEMES, PLAIN_THEME } from './flatthemes.js';
-import { Cam2D, Terrain, drawWorld, Particles, vignette } from './flat.js';
+import { FLAT_THEMES, PLAIN_THEME, ROUTE, OLD_ORDER, LAND_ORDER } from './flatthemes.js';
+import { Cam2D, Terrain, WaterTerrain, drawWorld, drawArcher, Particles, vignette } from './flat.js';
+import { drawBoat, drawWaterFront } from './boats.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#game');
@@ -23,7 +24,8 @@ function defaults() {
     mathBest: {},
     settings: { sound: true, ambient: true, arrowCam: true, sens: 1, aimHelp: 'auto', lives: 'auto', ghost: 'auto' },
     math: { range: 100, dir: 'fwd', flow: 'aim', help: 'count', theme: 0, labels: 'half', target: 'estimate', goal: 8 },
-    journey: { best: 0, reached: 0, far: 0 },
+    journey: { best: 0, reached: 0, far: 0, done: 0 },
+    v: 2,
   };
 }
 function load() {
@@ -34,6 +36,15 @@ function load() {
       const r = { ...d, ...s, settings: { ...d.settings, ...s.settings }, math: { ...d.math, ...s.math }, journey: { ...d.journey, ...s.journey } };
       // ältere Speicherstände: Zielhilfe war ein Ein/Aus-Schalter
       if (typeof r.settings.aimHelp !== 'string') r.settings.aimHelp = r.settings.aimHelp ? 'on' : 'auto';
+      // erste Fassung hatte 7 Landschaften in anderer Reihenfolge: auf die neue Route umrechnen
+      if (!s.v) {
+        const map = (i) => LAND_ORDER.indexOf(OLD_ORDER[i]);
+        let reached = 0;
+        for (let i = 0; i <= Math.min(r.journey.reached || 0, OLD_ORDER.length - 1); i++) reached = Math.max(reached, map(i));
+        r.journey.reached = reached;
+        if (r.math.theme >= 0 && OLD_ORDER[r.math.theme]) r.math.theme = map(r.math.theme);
+        r.v = 2;
+      }
       return r;
     }
   } catch (e) { /* privat/gesperrt */ }
@@ -666,7 +677,7 @@ function unlockedUpTo() {
   return u;
 }
 function setMenuScene(themeIdx) {
-  const th = FLAT_THEMES[themeIdx % FLAT_THEMES.length];
+  const th = FLAT_THEMES[clamp(themeIdx, 0, FLAT_THEMES.length - 1)];
   if (menuView.theme === th) { sound.ambient(th.ambient); return; }
   menuView.theme = th;
   menuView.particles.set(th);
@@ -679,6 +690,7 @@ function toMenu() {
   $('#jhud').hidden = true;
   $('#mhud').hidden = true;
   $('#mpanel').hidden = true;
+  journey.vac.hide();
   hint('');
   setMenuScene(store.journey.reached || 0);
   showScreen('menu');
@@ -708,17 +720,31 @@ function buildJourneys() {
   const reached = store.journey.reached || 0;
   if (!jThumbs) {
     grid.innerHTML = '';
-    FLAT_THEMES.forEach((th, i) => {
+    ROUTE.forEach((th, i) => {
       const card = document.createElement('div');
-      card.className = 'lcard jcard';
-      card.innerHTML = `<canvas class="thumb" width="360" height="190"></canvas><div class="lc-body"><div class="lc-name">${th.name}</div><div class="lc-mood">${th.mood}</div><button class="btn small primary j-go" data-land="${i}">Losgehen</button><div class="j-lock">Erreichst du auf der Wanderung</div></div>`;
+      card.className = 'lcard jcard' + (th.water ? ' water' : '');
+      const go = th.water ? 'Ablegen' : 'Losgehen';
+      card.innerHTML = `<canvas class="thumb" width="360" height="190"></canvas><div class="lc-body"><div class="lc-name">${i + 1}. ${th.name}</div><div class="lc-mood">${th.mood}</div><button class="btn small primary j-go" data-land="${i}">${go}</button><div class="j-lock">Erreichst du auf der Wanderung</div></div>`;
       grid.appendChild(card);
       const cv = card.querySelector('canvas');
       const tctx = cv.getContext('2d');
       const cam = new Cam2D();
       cam.W = 360; cam.H = 190; cam.s = 9; cam.gy = 0.74; cam.x = 22; cam.y = 0;
-      const tr = new Terrain(1234 + i * 77, { ampFn: () => 2.2 });
+      let tr;
+      if (th.water) {
+        tr = new WaterTerrain();
+        tr.beachX = 36;
+      } else tr = new Terrain(1234 + i * 77, { ampFn: () => 2.2 });
       drawWorld(tctx, cam, { theme: th, t: 4, terrain: tr, wind: 0 });
+      // Schütze im Outfit der Landschaft, etwas größer als im Spiel
+      const fc = new Cam2D();
+      fc.W = 360; fc.H = 190; fc.s = 30; fc.gy = 0.74; fc.x = 2.2; fc.y = th.water ? 0 : tr.h(15);
+      if (th.water) {
+        const raft = { x: 0, w: 1.4, deck: 0.3, type: 'floss' };
+        drawBoat(tctx, fc, raft, 0);
+        drawWaterFront(tctx, fc, [raft], th, 0);
+      }
+      drawArcher(tctx, fc, { x: 0, y: th.water ? 0.3 : tr.h(15), face: 1, ang: 0.45, draw: 0.5, t: 3, arrow: true, mood: 'idle', outfit: th.outfit });
     });
     jThumbs = true;
   }
@@ -731,7 +757,8 @@ function buildJourneys() {
     b.onclick = () => { sound.unlock(); sound.click(); journey.start(i); };
   });
   const best = store.journey.best || 0;
-  $('#j-best').textContent = best ? `Bestwert ${best}` : 'Noch kein Bestwert';
+  const done = store.journey.done || 0;
+  $('#j-best').textContent = (best ? `Bestwert ${best}` : 'Noch kein Bestwert') + (done ? ` · ${done}× Badeurlaub` : '');
 }
 
 // Landschaften-Auswahl
@@ -770,7 +797,7 @@ function buildLevels() {
       html += `<button class="stage-btn ${locked ? 'locked' : ''}" data-stage="${si}" ${locked ? 'disabled' : ''}>
         <span class="sb-n">${(si % 3) + 1}</span>
         <span class="sb-d">${st.d} m${st.move ? ' ↔' : ''}</span>
-        <span class="sb-s">${locked ? '🔒' : '★'.repeat(stars) + '☆'.repeat(3 - stars)}</span>
+        <span class="sb-s">${locked ? '<svg class="lock" viewBox="0 0 16 16" aria-label="gesperrt"><path d="M5 7.5V5.2a3 3 0 0 1 6 0v2.3" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/><rect x="3" y="7" width="10" height="8" rx="2.2" fill="currentColor"/></svg>' : '★'.repeat(stars) + '☆'.repeat(3 - stars)}</span>
       </button>`;
     });
     box.innerHTML = html;
@@ -830,7 +857,7 @@ $('#set-reset').onclick = () => {
   resetArmed = null;
   store.best = {};
   store.mathBest = {};
-  store.journey = { best: 0, reached: 0, far: 0 };
+  store.journey = { best: 0, reached: 0, far: 0, done: 0 };
   save();
   thumbsDone = false;
   b.textContent = 'Gelöscht';

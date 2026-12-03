@@ -1,6 +1,6 @@
 // Service Worker: Netzwerk zuerst, Cache als Rückfall – so kommen Updates sofort an
 // und das Spiel läuft trotzdem offline.
-const CACHE = 'volltreffer-v5';
+const CACHE = 'volltreffer-v7';
 const FILES = [
   './',
   './index.html',
@@ -16,6 +16,10 @@ const FILES = [
   './js/flat.js',
   './js/flatthemes.js',
   './js/journey.js',
+  './js/archer.js',
+  './js/outfits.js',
+  './js/boats.js',
+  './js/vacation.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',

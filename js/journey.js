@@ -11,9 +11,15 @@
 //
 // Adaptiv: Treffer erhöhen die Stufe, Fehlschüsse senken sie. Die Stufe steuert Tempo und
 // Ausschlag des Bogens, Breite des Zielbereichs, Zeitfenster, Wind und die Zielhilfe.
+//
+// Route: 13 Landschaften (der Schütze zieht sich jeweils passend um), danach die Floßfahrt:
+// Ziel ist ein anderes Boot, nach dem Treffer fährt er hin, springt hinüber und fährt damit
+// weiter. Nach dem letzten Boot ist der Strand das Ziel – dort wartet der Liegestuhl.
 
-import { FLAT_THEMES, TARGETS_PER_LAND } from './flatthemes.js';
-import { Cam2D, Terrain, drawWorld, drawArrow, drawTrail, drawArcher, launchPoint, Particles, vignette } from './flat.js';
+import { FLAT_THEMES, ROUTE, WATER_THEME, SUNSET_THEME, TARGETS_PER_LAND, WATER_TARGETS } from './flatthemes.js';
+import { Vacation } from './vacation.js';
+import { Cam2D, Terrain, WaterTerrain, drawWorld, drawArrow, drawTrail, drawArcher, drawPuff, drawLounger, launchPoint, Particles, vignette } from './flat.js';
+import { BOAT_TYPES, DECK, bobOf, drawBoat, drawWaterFront, drawWake, drawSplash, drawBeach } from './boats.js';
 import { clamp, lerp, easeOut, easeInOut } from './util.js';
 
 const $ = (s) => document.querySelector(s);
@@ -42,6 +48,7 @@ export class Journey {
     this.phase = 'off';
     this.particles = new Particles(FLAT_THEMES[0]);
     this.holding = false;
+    this.vac = new Vacation(this);
   }
   isOver() { return this.phase === 'over'; }
   wantsCapture() { return this.holding; }
@@ -54,12 +61,29 @@ export class Journey {
   // ---------- Start ----------
   start(land = 0) {
     const a = this.app;
+    land = clamp(land | 0, 0, ROUTE.length - 1);
     this.startLand = land;
     this.landIdx = land;
-    this.theme = FLAT_THEMES[land % FLAT_THEMES.length];
+    this.theme = ROUTE[land];
     this.prevTheme = null;
     this.fade = 1;
-    this.level = land * 3; // Schwierigkeitsstufe (passt sich an)
+    this.level = Math.min(land * 2, 10); // Schwierigkeitsstufe (passt sich an), späte Landschaften starten gemäßigt
+    this.outfit = this.theme.outfit;
+    this.puffAt = null;
+    this.water = false;
+    this.onLand = false;
+    this.boat = null;
+    this.tboat = null;
+    this.splashes = [];
+    this.steps = null;
+    this.hopU = 0;
+    this.walking = false;
+    this.lounging = false;
+    this.endShown = false;
+    this.winSaved = false;
+    this.vac.reset();
+    this.chairX = null;
+    this.curtain = 0;
     this.missStreak = 0;
     this.count = 0;
     this.score = 0;
@@ -93,6 +117,7 @@ export class Journey {
     this.wind = 0;
     this.period = 0;
     this.walkFast = false;
+    if (this.theme.water) this.setupWater(0);
     this.particles.set(this.theme);
     this.makeTarget();
     this.ang = this.restAng();
@@ -109,6 +134,29 @@ export class Journey {
     a.banner(this.theme.name, this.theme.mood, 2200);
     this.phase = 'intro';
     this.updateHud(true);
+  }
+
+  // Floßfahrt: Wasser statt Gelände, der Schütze steht auf seinem Floß
+  setupWater(x0) {
+    this.water = true;
+    this.onLand = false;
+    this.landIdx = ROUTE.length - 1;
+    this.theme = WATER_THEME;
+    this.prevTheme = null;
+    this.fade = 1;
+    this.terrain = new WaterTerrain();
+    this.boat = { x: x0, w: 1.9, deck: DECK.floss, type: 'floss' };
+    this.terrain.boats.push(this.boat);
+    this.tboat = null;
+    this.ax = x0;
+    this.ay = this.terrain.h(x0);
+    this.stuck = [];
+    this.flags = [];
+    this.waterHits = 0;
+    this.boatSeq = 0;
+    this.chairX = null;
+    this.particles.set(this.theme);
+    this.outfit = this.theme.outfit;
   }
 
   // Schwierigkeit aus der (adaptiven) Stufe
@@ -207,28 +255,56 @@ export class Journey {
     this.amp = D.amp;
     this.period = D.period;
     this.wind = D.wind ? (0.3 + Math.random() * 0.7) * D.wind * (Math.random() < 0.5 ? -1 : 1) : 0;
-    // Ziel so legen, dass das Trefferfenster zur Stufe passt
+    if (this.water) return this.makeWaterTarget(D);
+    const zx = this.pickX(D, (x) => Math.abs(this.terrain.slope(x)) <= 0.4, D.w);
+    this.zone = { x: zx, w: D.w, c: D.c, born: this.time };
+    this.updateHud(true);
+  }
+
+  // Zielpunkt so legen, dass das Trefferfenster zur Stufe passt
+  pickX(D, okFn, w) {
     const tab = this.landingTable();
     const ok = [];
     let best = null, bestDist = Infinity;
     for (let d = D.dMin; d <= D.dMax; d += 0.5) {
       const x = this.ax + d;
-      if (Math.abs(this.terrain.slope(x)) > 0.4) continue;
-      const win = this.hitWindow(tab, x, D.w * 0.85);
+      if (!okFn(x)) continue;
+      const win = this.hitWindow(tab, x, w * 0.85);
       if (win >= D.minWin && win <= D.maxWin) ok.push(x);
       const dist = win < D.minWin ? D.minWin - win : win > D.maxWin ? win - D.maxWin : 0;
       if (dist < bestDist) { bestDist = dist; best = x; }
     }
-    let zx = ok.length ? ok[Math.floor(Math.random() * ok.length)] + (Math.random() - 0.5) * 0.4 : best;
-    if (zx == null) zx = this.ax + 24;
-    this.zone = { x: zx, w: D.w, c: D.c, born: this.time };
+    const zx = ok.length ? ok[Math.floor(Math.random() * ok.length)] + (Math.random() - 0.5) * 0.4 : best;
+    return zx == null ? this.ax + 24 : zx;
+  }
+
+  // Auf dem Wasser: das nächste Boot – oder nach dem letzten Boot der Strand
+  makeWaterTarget(D) {
+    const T = this.terrain;
+    if (this.waterHits >= WATER_TARGETS) {
+      T.beachX = this.ax + this.boat.w + 11;
+      const w = D.w * 1.2;
+      // Ziel nah am Ufer, damit der Liegestuhl nicht weit vom Wasser steht
+      const zx = clamp(this.pickX(D, (x) => x - w > T.beachX + 1.5 && x + w < T.beachX + 10, w), T.beachX + 1.5 + w, T.beachX + 10 - w);
+      this.zone = { x: zx, w, c: D.c * 1.2, born: this.time, beach: true };
+      this.chairX = zx + w + 3.5;
+      this.tboat = null;
+    } else {
+      const w = clamp(D.w, 1.25, 2.6);
+      const zx = this.pickX(D, (x) => x - w > this.ax + this.boat.w + 1.2, w);
+      const type = BOAT_TYPES[this.boatSeq % BOAT_TYPES.length];
+      this.tboat = { x: zx, w, deck: DECK[type], type, born: this.time };
+      this.boatSeq++;
+      T.boats.push(this.tboat);
+      this.zone = { x: zx, w, c: D.c, born: this.time };
+    }
     this.updateHud(true);
   }
 
   // ---------- Eingabe ----------
   press() {
     if (this.phase === 'intro') { this.phaseT = 99; return; }
-    if (this.phase === 'walk') { this.walkFast = true; return; }
+    if (this.phase === 'walk' || this.phase === 'sail' || this.phase === 'finale') { this.walkFast = true; return; }
     if (this.phase === 'landed' && this.phaseT > 0.3) { this.phaseT = 99; return; }
     if (this.phase !== 'aim' || this.holding) return;
     this.holding = true;
@@ -244,17 +320,24 @@ export class Journey {
   pointerDown(e) { this.pid = e.pointerId; this.press(); }
   pointerUp(e) { if (e.pointerId === this.pid) this.releasePress(); }
   key(e, down) {
+    if (down && this.vac.key(e)) return true;
     if (e.code !== 'Space' && e.code !== 'Enter') return false;
     if (down && !e.repeat) this.press();
     else if (!down) this.releasePress();
     return true;
   }
 
-  shoot() {
+  // Abschuss mit der aktuellen Spannung (Zahlenstrahl: eigener Abschuss)
+  shoot() { this.fire(this.ang, this.aimV(), tensionOf(this.hold)); }
+
+  // Geschwindigkeit, mit der der Pfeil jetzt losfliegen würde
+  aimV() { return this.vOf(tensionOf(this.hold)); }
+  // Wie weit die Sehne gezogen aussieht (0..1)
+  drawFrac() { return this.holding ? tensionOf(this.hold) : 0; }
+  aimHint() { return 'Gedrückt halten: Der Bogen spannt sich und hebt sich langsam. Loslassen schießt. (Leertaste geht auch)'; }
+
+  fire(ang, v, ten) {
     const a = this.app;
-    const ten = tensionOf(this.hold);
-    const ang = this.ang;
-    const v = this.vOf(ten);
     const lp = launchPoint(this.ax, this.ay, this.face, ang);
     this.arrow = { x: lp.x, y: lp.y, vx: this.face * v * Math.cos(ang), vy: v * Math.sin(ang) };
     this.trail = [lp.x, lp.y];
@@ -274,7 +357,15 @@ export class Journey {
     const off = x - z.x;
     const inZone = Math.abs(off) <= z.w;
     const bull = Math.abs(off) <= z.c;
-    this.stuck.push({ x, y, dx, dy, hit: inZone });
+    const st = { x, y, dx, dy, hit: inZone };
+    const T = this.terrain;
+    const wet = this.water && !(T.deck(x) > -1) && T.floor(x) < 0.02;
+    if (this.water && inZone && this.tboat) { st.boat = this.tboat; st.bx = x - this.tboat.x; }
+    if (wet) {
+      st.sink = this.time;
+      this.splashes.push({ x, t: this.time });
+    }
+    this.stuck.push(st);
     this.lastTrail = this.trail;
     this.arrow = null;
     this.trail = null;
@@ -284,7 +375,7 @@ export class Journey {
       this.streak++;
       this.missStreak = 0;
       this.level += bull ? 1.5 : 1;
-      this.flags.push({ x, born: this.time });
+      this.flags.push(st.boat ? { x, born: this.time, boat: st.boat, bx: st.bx } : { x, born: this.time });
       this.setMood('happy');
       if (bull) {
         this.bulls++;
@@ -315,9 +406,9 @@ export class Journey {
         z.born = this.time;
         sub += ' · Zielbereich vergrößert';
       }
-      a.sound.ground();
+      if (wet) a.sound.splash(); else a.sound.ground();
       a.sound.miss();
-      const what = off * this.face < 0 ? 'Zu kurz' : 'Zu weit';
+      const what = (wet ? 'Platsch! ' : '') + (off * this.face < 0 ? 'Zu kurz' : 'Zu weit');
       a.popup(what, sub, 'plain');
       this.result = 'miss';
     }
@@ -339,7 +430,8 @@ export class Journey {
     // Beim Halten hebt sich der Bogen, sonst ruht er unten
     if (this.holding) this.hold += dt;
     if (this.phase === 'aim' || this.phase === 'intro') {
-      if (this.holding) this.ang = sweepAngle(this.hold, this.mid, this.amp, this.period);
+      if (this.fixedAng != null) this.ang = lerp(this.ang, this.fixedAng + Math.sin(this.time * 1.6) * 0.4 * DEG, 1 - Math.exp(-dt * 7));
+      else if (this.holding) this.ang = sweepAngle(this.hold, this.mid, this.amp, this.period);
       else this.ang = lerp(this.ang, this.restAng(), 1 - Math.exp(-dt * 7));
     }
 
@@ -349,7 +441,7 @@ export class Journey {
         break;
       case 'aim':
         if (!this.holding && this.phaseT > 1.2 && this.count < 2 && !this.everShot) {
-          a.hint('Gedrückt halten: Der Bogen spannt sich und hebt sich langsam. Loslassen schießt. (Leertaste geht auch)');
+          a.hint(this.aimHint());
         }
         break;
       case 'flight': {
@@ -380,6 +472,48 @@ export class Journey {
         if (this.arrow && this.phaseT > 12) this.land(this.arrow.x, this.terrain.h(this.arrow.x), 1, -1);
         break;
       }
+      case 'sail':
+        this.runSteps(dt);
+        if (!this.steps.length) {
+          if (this.zone.beach) this.startFinale();
+          else this.arrive();
+        }
+        break;
+      case 'toWater':
+        if (!this.swapped && this.phaseT >= 0.7) {
+          this.swapped = true;
+          this.setupWater(this.ax);
+          this.puffAt = this.time - 0.35;
+          a.sound.ambient(this.theme.ambient);
+          a.banner(this.theme.name, this.theme.mood, 2800);
+          const st = a.store.journey;
+          st.reached = Math.max(st.reached || 0, this.landIdx);
+          a.save();
+          this.makeTarget();
+          this.cam.s = 0;
+          this.updateHud(true);
+        }
+        this.curtain = this.phaseT < 0.7 ? this.phaseT / 0.7 : Math.max(0, 1 - (this.phaseT - 0.7) / 0.7);
+        if (this.phaseT >= 1.4) { this.curtain = 0; this.phase = 'aim'; this.phaseT = 0; }
+        break;
+      case 'finale':
+        if (!this.lounging) {
+          this.runSteps(dt);
+          if (!this.steps.length) {
+            this.lounging = true;
+            this.loungeAt = this.time;
+            this.puffAt = this.time;
+            this.outfit = 'beach';
+            a.sound.poof();
+            setTimeout(() => a.sound.fanfare(), 350);
+            a.banner('Geschafft!', 'Badeurlaub am Meer – den hast du dir verdient.', 3400);
+          }
+        } else if (!this.endShown && this.time - this.loungeAt > 3.8) {
+          // jetzt ist Urlaub: Knopfleiste mit den Spielereien
+          this.endShown = true;
+          this.vac.open();
+        }
+        break;
       case 'landed':
         if (this.result === 'hit' && this.phaseT > 0.75) this.startWalk();
         else if (this.result === 'miss' && this.phaseT > 1.3) {
@@ -409,12 +543,100 @@ export class Journey {
         break;
       }
     }
+    if (this.lounging) this.vac.update(dt);
+    if (this.water) {
+      for (const b of this.terrain.boats) if (b.drift) b.x -= dt * 0.45;
+      this.stuck = this.stuck.filter((s) => !s.sink || this.time - s.sink < 1.2);
+      this.splashes = this.splashes.filter((s) => this.time - s.t < 1.5);
+    }
     this.updateCam(dt);
     const { W, H } = a.size();
     this.particles.update(dt, W, H, this.wind, this.camDx || 0);
   }
 
+  // Schritte der Fahrt: fahren, aufs nächste Boot (oder an Land) springen, gehen
+  runSteps(dt) {
+    const st = this.steps[0];
+    if (!st) return;
+    if (st.type === 'sail') {
+      const b = this.boat;
+      const to = Math.max(st.to, b.x);
+      b.x = Math.min(to, b.x + (this.walkFast ? 11 : 7) * dt);
+      this.ax = b.x;
+      this.ay = this.terrain.h(this.ax);
+      if (b.x >= to - 1e-6) this.steps.shift();
+    } else if (st.type === 'hop') {
+      if (st.u == null) {
+        st.u = 0;
+        st.x0 = this.ax;
+        st.y0 = this.ay;
+        this.app.sound.hop();
+      }
+      st.u = Math.min(1, st.u + dt / 0.55);
+      const e = easeInOut(st.u);
+      const y1 = st.boat ? st.boat.deck : this.terrain.floor(st.to);
+      this.ax = lerp(st.x0, st.to, e);
+      this.ay = lerp(st.y0, y1, e);
+      this.hopU = st.u;
+      if (st.u >= 1) {
+        this.hopU = 0;
+        this.ay = y1;
+        this.boat.drift = true;
+        if (st.boat) this.boat = st.boat;
+        else this.onLand = true;
+        this.steps.shift();
+      }
+    } else if (st.type === 'walk') {
+      const sp = (this.walkFast ? 30 : 18) * dt;
+      const wd = Math.sign(st.to - this.ax) || 1;
+      this.ax += wd * Math.min(sp, Math.abs(st.to - this.ax));
+      this.ay = this.terrain.h(this.ax);
+      this.walking = true;
+      this.walkAnim += dt * (this.walkFast ? 2.2 : 1.5);
+      if (Math.abs(st.to - this.ax) < 1e-6) {
+        this.walking = false;
+        this.steps.shift();
+      }
+    }
+  }
+
+  startSail() {
+    this.phase = 'sail';
+    this.phaseT = 0;
+    this.walkFast = false;
+    this.walkAnim = 0;
+    this.lastTrail = null;
+    this.ghost = null;
+    this.nextGhost = null;
+    const b = this.boat, z = this.zone;
+    if (z.beach) {
+      const bx = this.terrain.beachX;
+      this.steps = [
+        { type: 'sail', to: bx - b.w - 0.15 },
+        { type: 'hop', to: bx + 1.2 },
+        { type: 'walk', to: Math.max(bx + 1.2, this.landX) },
+      ];
+    } else {
+      const tb = this.tboat;
+      this.steps = [
+        { type: 'sail', to: tb.x - tb.w - b.w - 0.25 },
+        { type: 'hop', to: tb.x, boat: tb },
+      ];
+    }
+  }
+
+  // Am Strand: zum Liegestuhl gehen, umziehen, hinlegen
+  startFinale() {
+    this.phase = 'finale';
+    this.phaseT = 0;
+    this.walkFast = false;
+    this.setMood('happy');
+    this.steps = [{ type: 'walk', to: this.chairX }];
+    this.app.hint('');
+  }
+
   startWalk() {
+    if (this.water) return this.startSail();
     this.phase = 'walk';
     this.phaseT = 0;
     this.walkTo = this.landX;
@@ -428,23 +650,45 @@ export class Journey {
   arrive() {
     const a = this.app;
     this.count++;
-    this.flags = this.flags.filter((f) => f.x > this.ax - 40);
-    if (this.count % TARGETS_PER_LAND === 0) {
-      this.landIdx = (this.landIdx + 1) % FLAT_THEMES.length;
-      this.prevTheme = this.theme;
-      this.theme = FLAT_THEMES[this.landIdx];
-      this.fade = 0;
-      this.particles.set(this.theme);
-      a.sound.ambient(this.theme.ambient);
-      a.banner(this.theme.name, this.theme.mood, 2600);
-      const st = a.store.journey;
-      st.reached = Math.max(st.reached || 0, this.startLand + Math.floor(this.count / TARGETS_PER_LAND));
-      a.save();
+    let toWater = false;
+    if (this.water) {
+      // auf dem neuen Boot: Pfeile und Fahne dort einsammeln, alte Boote weit hinten vergessen
+      this.waterHits++;
+      this.stuck = this.stuck.filter((s) => s.boat !== this.boat);
+      this.flags = this.flags.filter((f) => f.boat !== this.boat && (f.boat ? f.boat.x : f.x) > this.ax - 60);
+      this.terrain.boats = this.terrain.boats.filter((b) => b === this.boat || b.x > this.ax - 60);
+    } else {
+      this.flags = this.flags.filter((f) => f.x > this.ax - 40);
+      if (this.count % TARGETS_PER_LAND === 0) {
+        if (this.landIdx + 1 < FLAT_THEMES.length) {
+          // neue Landschaft, neue Kleider
+          this.landIdx++;
+          this.prevTheme = this.theme;
+          this.theme = ROUTE[this.landIdx];
+          this.fade = 0;
+          this.particles.set(this.theme);
+          this.outfit = this.theme.outfit;
+          this.puffAt = this.time;
+          a.sound.poof();
+          a.sound.ambient(this.theme.ambient);
+          a.banner(this.theme.name, this.theme.mood, 2600);
+          const st = a.store.journey;
+          st.reached = Math.max(st.reached || 0, this.landIdx);
+          a.save();
+        } else toWater = true;
+      }
     }
     this.setMood('idle');
-    this.makeTarget();
-    this.phase = 'aim';
-    this.phaseT = 0;
+    if (toWater) {
+      // nach der letzten Landschaft: Überblendung aufs Floß
+      this.phase = 'toWater';
+      this.phaseT = 0;
+      this.swapped = false;
+    } else {
+      this.makeTarget();
+      this.phase = 'aim';
+      this.phaseT = 0;
+    }
     if (this.practice && this.count >= PRACTICE) {
       this.practice = false;
       this.maxH = HEARTS;
@@ -455,7 +699,7 @@ export class Journey {
     }
   }
 
-  over() {
+  over(win = false) {
     this.phase = 'over';
     const a = this.app;
     const st = a.store.journey;
@@ -463,22 +707,45 @@ export class Journey {
     const rec = this.score > prev;
     if (rec) st.best = this.score;
     st.far = Math.max(st.far || 0, Math.round(this.ax));
+    if (win && !this.winSaved) { st.done = (st.done || 0) + 1; this.winSaved = true; }
+    this.vac.hide();
     a.save();
     a.hint('');
-    $('#r-title').textContent = 'Wanderung beendet';
+    $('#r-title').textContent = win ? 'Geschafft – Badeurlaub!' : 'Wanderung beendet';
     $('#r-score').textContent = this.score;
     $('#r-max').textContent = 'Punkte';
     $('#r-detail').textContent = `Ziele getroffen: ${this.hits} · Volltreffer: ${this.bulls} · Weg: ${Math.round(this.ax)} m`;
     $('#r-face').hidden = true;
     $('#r-stars').hidden = true;
-    $('#r-msg').textContent = rec && prev > 0 ? 'Neuer Rekord!' : rec ? 'Dein erster Bestwert.' : `Bestwert: ${prev} Punkte`;
+    const recTxt = rec && prev > 0 ? 'Neuer Rekord!' : rec ? 'Dein erster Bestwert.' : `Bestwert: ${prev} Punkte`;
+    $('#r-msg').textContent = win ? `Alle Landschaften, die Floßfahrt und jetzt Urlaub am Meer. ${recTxt}` : recTxt;
+    if (win && this.vac.drinkN > 0) $('#r-detail').textContent += ` · Cocktails: ${this.vac.drinkN}`;
     const nx = $('#r-next');
-    nx.hidden = false;
-    nx.textContent = 'Nochmal';
-    nx.onclick = () => { a.sound.click(); this.start(this.startLand); };
     const ag = $('#r-again');
-    ag.textContent = 'Landschaften';
-    ag.onclick = () => { a.sound.click(); a.openJourneys(); };
+    nx.hidden = false;
+    if (!win && this.landIdx > this.startLand) {
+      // weiter ab der Landschaft, in der es geendet hat
+      const from = this.landIdx;
+      nx.textContent = `Weiter ab ${ROUTE[from].name}`;
+      nx.onclick = () => { a.sound.click(); this.start(from); };
+      ag.textContent = 'Von vorn';
+      ag.onclick = () => { a.sound.click(); this.start(this.startLand); };
+    } else if (win) {
+      nx.textContent = 'Nochmal von vorn';
+      nx.onclick = () => { a.sound.click(); this.start(0); };
+      ag.textContent = 'Weiter Urlaub machen';
+      ag.onclick = () => {
+        a.sound.click();
+        a.showScreen(null);
+        this.phase = 'finale';
+        this.vac.open();
+      };
+    } else {
+      nx.textContent = win ? 'Nochmal von vorn' : 'Nochmal';
+      nx.onclick = () => { a.sound.click(); this.start(win ? 0 : this.startLand); };
+      ag.textContent = 'Landschaften';
+      ag.onclick = () => { a.sound.click(); a.openJourneys(); };
+    }
     $('#r-menu').onclick = () => { a.sound.click(); a.toMenu(); };
     a.sound.star(0);
     a.showScreen('result');
@@ -496,18 +763,24 @@ export class Journey {
     cam.H = H;
     const T = this.terrain;
     const f = this.face;
+    const ph = this.phase;
+    const fin = ph === 'finale' || (ph === 'over' && this.lounging);
+    const moving = ph === 'walk' || ph === 'sail' || fin;
     const xs = [this.ax - 5 * f];
-    if (this.phase === 'walk') xs.push(this.ax + 24 * f, this.walkTo + 8 * f);
+    // am Strand: im Hochformat näher ran, quer mit Meer und Palmen
+    if (fin) xs.push(...(W < H ? [this.chairX - 3.5, this.chairX + 6.8] : [this.chairX - 9, this.chairX + 8]), ...this.vac.camXs(W < H));
+    else if (ph === 'walk') xs.push(this.ax + 24 * f, this.walkTo + 8 * f);
+    else if (ph === 'sail') xs.push(this.ax + 18 * f, this.zone.x + (this.zone.w + 6) * f);
     else xs.push(...this.camFocus());
-    let top = this.ay + 3;
+    let top = this.ay + (fin ? 5.5 : 3);
     if (this.arrow) {
       xs.push(this.arrow.x + 5 * f);
       top = Math.max(top, this.arrow.y + 1.5);
     }
     if ((this.phase === 'landed' || this.phase === 'landedTask') && this.landX != null) xs.push(this.landX + 5 * f);
     const x0 = Math.min(...xs), x1 = Math.max(...xs);
-    if (this.zone && this.phase !== 'walk') top = Math.max(top, T.h(this.zone.x) + 3);
-    const yRef = this.phase === 'walk' ? T.h(this.ax) : (T.h(this.ax) + T.h(this.zone.x)) / 2;
+    if (this.zone && !moving) top = Math.max(top, T.h(this.zone.x) + 3);
+    const yRef = fin ? T.h(this.chairX) : moving ? T.h(this.ax) : (T.h(this.ax) + T.h(this.zone.x)) / 2;
     cam.gy = this.camGy(W, H);
     let s = W / (x1 - x0);
     s = Math.min(s, (cam.gy * H - 70) / Math.max(4, top - yRef));
@@ -530,20 +803,22 @@ export class Journey {
   // ---------- HUD ----------
   updateHud(force) {
     const name = this.theme.name;
-    const info = `Ziel ${this.count + 1} · ${Math.max(0, Math.round(this.ax))} m`;
-    const key = `${name}|${info}|${this.hearts}|${this.maxH}|${this.practice}|${this.score}|${this.wind.toFixed(1)}`;
+    const m = `${Math.max(0, Math.round(this.ax))} m`;
+    const info = this.lounging ? `Urlaub am Meer · ${m}` : !this.water ? `Ziel ${this.count + 1} · ${m}` : this.zone && this.zone.beach ? `Zum Strand! · ${m}` : `Boot ${Math.min(this.waterHits + 1, WATER_TARGETS)} von ${WATER_TARGETS} · ${m}`;
+    const key = `${name}|${info}|${this.hearts}|${this.maxH}|${this.practice}|${this.score}|${this.wind.toFixed(1)}|${this.lounging}`;
     if (!force && key === this.hudKey) return;
     this.hudKey = key;
     $('#j-land').textContent = name;
     $('#j-info').textContent = info;
     $('#j-score').textContent = this.score;
     let h = '';
-    if (this.practice) h = `<span class="practice" title="Bis hierhin kann man nicht ausscheiden">Übung ${Math.min(this.count, PRACTICE)} / ${PRACTICE}</span>`;
+    if (this.lounging) h = '';
+    else if (this.practice) h = `<span class="practice" title="Bis hierhin kann man nicht ausscheiden">Übung ${Math.min(this.count, PRACTICE)} / ${PRACTICE}</span>`;
     else if (!isFinite(this.maxH)) h = '<span class="heart inf" title="Unbegrenzte Versuche">♥ ∞</span>';
     else for (let i = 0; i < this.maxH; i++) h += `<span class="heart ${i < this.hearts ? '' : 'lost'}">♥</span>`;
     $('#j-hearts').innerHTML = h;
     const w = $('#j-wind');
-    if (Math.abs(this.wind) < 0.05) w.hidden = true;
+    if (Math.abs(this.wind) < 0.05 || this.lounging) w.hidden = true;
     else {
       w.hidden = false;
       const lvl = Math.abs(this.wind) < 0.7 ? 1 : Math.abs(this.wind) < 1.3 ? 2 : 3;
@@ -559,56 +834,98 @@ export class Journey {
     const cam = this.cam;
     if (!this.terrain || !cam.s) return;
     const { W, H } = a.size();
+    const dusk = this.lounging ? this.vac.sunset : 0;
     drawWorld(ctx, cam, {
       theme: this.prevTheme || this.theme,
-      theme2: this.prevTheme ? this.theme : null,
-      f: this.fade,
+      theme2: dusk > 0.001 ? SUNSET_THEME : this.prevTheme ? this.theme : null,
+      f: dusk > 0.001 ? dusk : this.fade,
       t: this.time,
       terrain: this.terrain,
       wind: this.wind,
     });
     // Zusätzliche Ebene (Zahlenstrahl)
     this.drawOverlay(ctx, cam);
+    const ph = this.phase;
+    // Wasser: Strand, Boote, Kielwasser, Wasser vor dem Rumpf
+    if (this.water) {
+      const T = this.terrain;
+      if (T.beachX != null && this.chairX != null) {
+        drawBeach(ctx, cam, T, this.chairX, this.time, this.lounging && this.vac.inChair(), this.lounging ? this.vac.beachOpts() : undefined);
+        if (this.lounging) this.vac.drawProps(ctx, cam);
+      }
+      for (const b of T.boats) drawBoat(ctx, cam, b, this.time);
+      if (ph === 'sail' && this.steps && this.steps[0] && this.steps[0].type === 'sail') drawWake(ctx, cam, this.boat, this.time, 1);
+      drawWaterFront(ctx, cam, T.boats, this.theme, this.time);
+    }
     // Zielbereich
-    if (this.zone && this.phase !== 'walk') this.drawZone(ctx, cam, clamp((this.time - this.zone.born) / 0.5, 0, 1));
+    const hideZone = ph === 'walk' || ph === 'sail' || ph === 'finale' || ph === 'toWater' || this.lounging;
+    if (this.zone && !hideZone) this.drawZone(ctx, cam, clamp((this.time - this.zone.born) / 0.5, 0, 1));
     // gesteckte Fahnen
     for (const f of this.flags) this.drawFlag(ctx, cam, f);
     // letzter Fehlschuss als Referenz (bleibt stehen, bis getroffen wird)
-    const ph = this.phase;
     if (this.ghost && (ph === 'aim' || ph === 'flight' || ph === 'landed') && this.showGhost()) this.drawGhost(ctx, cam, this.ghost);
     // aktuelle Flugspur
     if (this.trail) drawTrail(ctx, cam, this.trail, 0.4);
     else if (ph === 'landed' && this.lastTrail) drawTrail(ctx, cam, this.lastTrail, 0.4);
     // Zielhilfe
     if (this.phase === 'aim' && this.holding && this.helpFrac() > 0) this.drawHelp(ctx, cam);
-    // Pfeile im Boden
-    for (const s of this.stuck) drawArrow(ctx, cam, s.x + s.dx * 0.22, s.y + s.dy * 0.22, s.dx, s.dy);
-    // Schütze
-    const aiming = this.phase === 'aim' || this.phase === 'intro';
-    const walking = this.phase === 'walk';
-    const ten = this.holding ? tensionOf(this.hold) : 0;
-    drawArcher(ctx, cam, {
-      x: this.ax,
-      y: this.ay,
-      face: this.face,
-      ang: walking ? -0.55 : aiming ? this.ang : this.relAng,
-      draw: aiming ? 0.08 + 0.92 * ten : 0,
-      walk: walking,
-      t: walking ? this.walkAnim : this.time,
-      vib: this.vib,
-      arrow: aiming,
-      mood: this.mood,
-      moodT: this.time - this.moodAt,
-    });
+    // Pfeile im Boden, im Boot oder versinkend im Wasser
+    for (const s of this.stuck) {
+      if (s.boat) {
+        const yb = s.y + bobOf(s.boat, this.time);
+        drawArrow(ctx, cam, s.boat.x + s.bx + s.dx * 0.22, yb + s.dy * 0.22, s.dx, s.dy);
+      } else if (s.sink) {
+        const u = (this.time - s.sink) / 1.2;
+        drawArrow(ctx, cam, s.x + s.dx * 0.22, s.y + s.dy * 0.22 - u * 0.5, s.dx, s.dy, { alpha: clamp(1 - u, 0, 1) });
+      } else drawArrow(ctx, cam, s.x + s.dx * 0.22, s.y + s.dy * 0.22, s.dx, s.dy);
+    }
+    // Schütze (am Ende im Liegestuhl)
+    const aiming = ph === 'aim' || ph === 'intro';
+    const walking = ph === 'walk' || this.walking;
+    const ten = this.drawFrac();
+    const bob = this.water && !this.onLand && !this.hopU && this.boat ? bobOf(this.boat, this.time) : 0;
+    if (this.lounging) this.vac.drawActor(ctx, cam);
+    else {
+      drawArcher(ctx, cam, {
+        x: this.ax,
+        y: this.ay + bob,
+        face: this.face,
+        ang: walking ? -0.55 : aiming ? this.ang : ph === 'sail' ? -0.3 : this.relAng,
+        draw: aiming ? 0.08 + 0.92 * ten : 0,
+        walk: walking,
+        t: walking ? this.walkAnim : this.time,
+        vib: this.vib,
+        arrow: aiming,
+        mood: this.mood,
+        moodT: this.time - this.moodAt,
+        outfit: this.outfit || this.theme.outfit,
+        hop: this.hopU || 0,
+      });
+    }
+    if (this.puffAt != null) drawPuff(ctx, cam, this.lounging ? this.chairX : this.ax, (this.lounging ? this.terrain.h(this.chairX) : this.ay + bob), this.time - this.puffAt);
+    if (this.splashes) for (const sp of this.splashes) drawSplash(ctx, cam, sp, this.time);
     // Pfeil im Flug
     if (this.arrow) {
       const ar = this.arrow;
       const sp = Math.hypot(ar.vx, ar.vy);
       drawArrow(ctx, cam, ar.x, ar.y, ar.vx / sp, ar.vy / sp);
     }
+    if (this.lounging) this.vac.drawTop(ctx, cam);
     this.drawTop(ctx, cam);
     this.particles.draw(ctx);
+    if (dusk > 0.001) {
+      // warmes Abendlicht auch auf Figur und Strand
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillStyle = `rgba(255,175,135,${0.4 * dusk})`;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
     vignette(ctx, W, H, this.theme.night ? 0.3 : 0.16);
+    if (this.curtain > 0) {
+      ctx.fillStyle = `rgba(240,248,252,${this.curtain})`;
+      ctx.fillRect(0, 0, W, H);
+    }
     this.updateHud(false);
   }
 
@@ -656,6 +973,9 @@ export class Journey {
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.lineCap = 'round';
+    // auf dem Wasser: gerade Leiste auf Deckhöhe des Zielboots (schaukelt mit)
+    const tb = this.water && !z.beach ? this.tboat : null;
+    const yOf = tb ? () => cam.sy(tb.deck + bobOf(tb, this.time)) : (x) => cam.sy(T.h(x));
     const band = (x0, x1, col, w, dy = 0) => {
       ctx.strokeStyle = col;
       ctx.lineWidth = w;
@@ -663,7 +983,7 @@ export class Journey {
       const n = Math.max(4, Math.ceil(((x1 - x0) * k) / 6));
       for (let i = 0; i <= n; i++) {
         const x = lerp(x0, x1, i / n);
-        const sx = cam.sx(x), sy = cam.sy(T.h(x)) + dy;
+        const sx = cam.sx(x), sy = yOf(x) + dy;
         i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy);
       }
       ctx.stroke();
@@ -675,7 +995,7 @@ export class Journey {
     // kleine Markierungen an den Rändern
     ctx.fillStyle = '#ffffff';
     for (const ex of [z.x - z.w, z.x + z.w]) {
-      const sx = cam.sx(ex), sy = cam.sy(T.h(ex)) + w * 0.25;
+      const sx = cam.sx(ex), sy = yOf(ex) + w * 0.25;
       ctx.beginPath(); ctx.arc(sx, sy, w * 0.38, 0, TAU); ctx.fill();
     }
     ctx.restore();
@@ -686,7 +1006,8 @@ export class Journey {
     const age = this.time - f.born;
     const rise = easeOut(clamp(age / 0.45, 0, 1));
     if (rise <= 0) return;
-    const x = cam.sx(f.x - 0.25), y = cam.sy(this.terrain.h(f.x - 0.25));
+    const fx = f.boat ? f.boat.x + f.bx - 0.25 : f.x - 0.25;
+    const x = cam.sx(fx), y = cam.sy(f.boat ? f.boat.deck + bobOf(f.boat, this.time) : this.terrain.h(fx));
     const ph = k * 2.2 * rise;
     ctx.save();
     ctx.lineCap = 'round';
@@ -694,7 +1015,7 @@ export class Journey {
     ctx.lineWidth = Math.max(2, k * 0.07);
     ctx.beginPath(); ctx.moveTo(x, y + 2); ctx.lineTo(x, y - ph); ctx.stroke();
     const fw = Math.max(16, k * 0.95) * rise, fh = Math.max(11, k * 0.6);
-    const wv = Math.sin(this.time * 4.5 + f.x) * fh * 0.12;
+    const wv = Math.sin(this.time * 4.5 + fx) * fh * 0.12;
     ctx.fillStyle = '#e0483e';
     ctx.beginPath();
     ctx.moveTo(x, y - ph);
@@ -709,9 +1030,8 @@ export class Journey {
   // (ohne Halten so, wie der Schuss mit vollem Bogen fliegen würde)
   drawHelp(ctx, cam) {
     const frac = this.helpFrac();
-    const ten = this.holding ? tensionOf(this.hold) : 1;
     const pts = [];
-    this.sim(this.ang, this.vOf(ten), this.wind, pts);
+    this.sim(this.ang, this.aimV(), this.wind, pts);
     const n = Math.floor((pts.length / 2) * frac) * 2;
     if (n < 6) return;
     ctx.save();
