@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Volltreffer</title>
+  <meta name="description" content="Bogenschießen in traumhaften Landschaften – und Rechnen am Zahlenstrahl.">
+  <meta name="theme-color" content="#16233a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Volltreffer">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="game" aria-label="Spielfeld"></canvas>
+
+  <div id="ui">
+    <!-- HUD klassischer Modus -->
+    <div id="hud" class="hud" hidden>
+      <div class="hud-l">
+        <div class="pill" id="hud-stage"></div>
+        <div class="pill small" id="hud-dist"></div>
+      </div>
+      <div class="hud-c">
+        <div id="hud-arrows" class="arrows"></div>
+        <div id="hud-wind" class="pill wind" title="Wind">
+          <span class="wind-label">Wind</span>
+          <svg id="wind-arrow" viewBox="0 0 44 16" width="34" height="13" aria-hidden="true"><path d="M2 8h34M28 2l8 6-8 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="wind-val">0,0 m/s</span>
+        </div>
+      </div>
+      <div class="hud-r">
+        <div class="pill score"><span id="hud-score">0</span><small>Punkte</small></div>
+        <button id="btn-pause" class="round" aria-label="Pause"><svg viewBox="0 0 20 20" width="16" height="16"><rect x="4" y="3" width="4" height="14" rx="1.5" fill="currentColor"/><rect x="12" y="3" width="4" height="14" rx="1.5" fill="currentColor"/></svg></button>
+      </div>
+    </div>
+
+    <!-- HUD Wanderung -->
+    <div id="jhud" class="hud" hidden>
+      <div class="hud-l">
+        <div class="pill" id="j-land"></div>
+        <div class="pill small" id="j-info"></div>
+      </div>
+      <div class="hud-c">
+        <div id="j-hearts" class="hearts"></div>
+        <div id="j-wind" class="pill wind small" hidden>
+          <span class="wind-label">Wind</span>
+          <svg id="j-wind-arrow" viewBox="0 0 44 16" width="30" height="11" aria-hidden="true"><path d="M2 8h34M28 2l8 6-8 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="j-wind-val"></span>
+        </div>
+      </div>
+      <div class="hud-r">
+        <div class="pill score"><span id="j-score">0</span><small>Punkte</small></div>
+        <button id="j-pause" class="round" aria-label="Pause"><svg viewBox="0 0 20 20" width="16" height="16"><rect x="4" y="3" width="4" height="14" rx="1.5" fill="currentColor"/><rect x="12" y="3" width="4" height="14" rx="1.5" fill="currentColor"/></svg></button>
+      </div>
+    </div>
+
+    <!-- HUD Rechenmodus -->
+    <div id="mhud" class="hud" hidden>
+      <div class="hud-l"><div class="pill task" id="m-task"></div></div>
+      <div class="hud-c"><div id="m-arrows" class="dots"></div></div>
+      <div class="hud-r">
+        <div class="pill score"><span id="m-score">0</span><small>Punkte</small></div>
+        <button id="m-pause" class="round" aria-label="Pause"><svg viewBox="0 0 20 20" width="16" height="16"><rect x="4" y="3" width="4" height="14" rx="1.5" fill="currentColor"/><rect x="12" y="3" width="4" height="14" rx="1.5" fill="currentColor"/></svg></button>
+      </div>
+    </div>
+
+    <div id="mpanel" class="mpanel" hidden>
+      <div class="mp-left">
+        <div class="m-msg" id="m-msg"></div>
+        <div class="eq" id="m-eq"></div>
+        <div class="m-actions">
+          <button id="m-tip" class="btn small ghost">Tipp: Bogen zerlegen</button>
+          <button id="m-next" class="btn small primary" hidden>Weiter</button>
+        </div>
+      </div>
+      <div class="keypad" id="keypad">
+        <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+        <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+        <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+        <button data-k="del" class="k-del" aria-label="Löschen">⌫</button><button data-k="0">0</button><button data-k="ok" class="k-ok">OK</button>
+      </div>
+    </div>
+
+    <div id="hint" class="hint"></div>
+    <div id="popup" class="popup"></div>
+    <div id="banner" class="banner"></div>
+
+    <!-- Hauptmenü -->
+    <section id="menu" class="screen">
+      <div class="menu-card">
+        <div class="logo">
+          <svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true">
+            <circle cx="32" cy="32" r="30" fill="#f4f1e8"/><circle cx="32" cy="32" r="24" fill="#1f1f22"/>
+            <circle cx="32" cy="32" r="18" fill="#2f9fe0"/><circle cx="32" cy="32" r="12" fill="#e5383b"/>
+            <circle cx="32" cy="32" r="6" fill="#f7cf3a"/>
+            <path d="M33 31 L58 6" stroke="#26222b" stroke-width="3.2" stroke-linecap="round"/>
+            <path d="M52 6 l6 0 l0 6 M55 3 l3 3" stroke="#ff6a3d" stroke-width="3" stroke-linecap="round" fill="none"/>
+          </svg>
+          <h1>Volltreffer</h1>
+        </div>
+        <p class="tagline">Spannen. Zielen. Loslassen.</p>
+        <div class="menu-buttons">
+          <button class="btn primary big" id="btn-play">Spielen</button>
+          <button class="btn" id="btn-lands">Landschaften</button>
+          <button class="btn math" id="btn-math">Zahlenstrahl</button>
+          <div class="menu-row">
+            <button class="btn ghost" id="btn-levels">Zielscheibe 3D</button>
+            <button class="btn ghost" id="btn-settings">Einstellungen</button>
+          </div>
+        </div>
+        <p class="controls">
+          <b>Halten</b> spannt die Sehne, dabei hebt sich der Bogen langsam. <b>Loslassen</b> schießt – im richtigen Moment.<br>
+          Finger, Maus oder <b>Leertaste</b>.
+        </p>
+      </div>
+    </section>
+
+    <!-- Landschaften der Wanderung -->
+    <section id="journeys" class="screen panel-screen" hidden>
+      <header class="sheader">
+        <button class="btn-back round" aria-label="Zurück">‹</button>
+        <h2>Landschaften</h2>
+        <div id="j-best" class="pill"></div>
+      </header>
+      <div id="journey-grid" class="level-grid"></div>
+    </section>
+
+    <!-- Landschaften -->
+    <section id="levels" class="screen panel-screen" hidden>
+      <header class="sheader">
+        <button class="btn-back round" aria-label="Zurück">‹</button>
+        <h2>Zielscheibe 3D</h2>
+        <div id="total-stars" class="pill"></div>
+      </header>
+      <div id="level-grid" class="level-grid"></div>
+    </section>
+
+    <!-- Einstellungen -->
+    <section id="settings" class="screen panel-screen" hidden>
+      <header class="sheader">
+        <button class="btn-back round" aria-label="Zurück">‹</button>
+        <h2>Einstellungen</h2>
+        <div></div>
+      </header>
+      <div class="card settings-card">
+        <label class="row"><span>Klänge</span><input type="checkbox" id="set-sound" class="switch"></label>
+        <label class="row"><span>Naturgeräusche</span><input type="checkbox" id="set-ambient" class="switch"></label>
+        <div class="row row-wrap"><span>Zielhilfe<small>Wanderung: angedeutete Flugbahn. „Automatisch“ hilft am Anfang und nach Fehlschüssen.</small></span><div class="segs" id="set-help"></div></div>
+        <div class="row row-wrap"><span>Letzter Schuss<small>Wanderung: Der Fehlschuss bleibt gestrichelt stehen – als Vergleich für den nächsten Versuch.</small></span><div class="segs" id="set-ghost"></div></div>
+        <div class="row row-wrap"><span>Versuche<small>Wanderung: „Automatisch“ beginnt mit einer Übungsstrecke ohne Ausscheiden (8 Ziele), danach zählen 5 Herzen. Ein Volltreffer gibt ein Herz zurück.</small></span><div class="segs" id="set-lives"></div></div>
+        <label class="row"><span>Pfeil-Kamera<small>Nur Zielscheibe 3D: Die Kamera fliegt dem Pfeil hinterher</small></span><input type="checkbox" id="set-cam" class="switch"></label>
+        <label class="row"><span>Ziel-Empfindlichkeit<small>Nur Zielscheibe 3D</small></span><input type="range" id="set-sens" min="0.4" max="1.8" step="0.1"></label>
+        <div class="row"><span>Fortschritt</span><button class="btn small ghost" id="set-reset">Zurücksetzen</button></div>
+        <p class="about">Volltreffer läuft komplett im Browser und funktioniert nach dem ersten Laden auch offline. Auf dem iPad: Teilen → „Zum Home-Bildschirm“.</p>
+      </div>
+    </section>
+
+    <!-- Rechenmodus-Einstellungen -->
+    <section id="mathsetup" class="screen panel-screen" hidden>
+      <header class="sheader">
+        <button class="btn-back round" aria-label="Zurück">‹</button>
+        <h2>Rechnen am Zahlenstrahl</h2>
+        <div></div>
+      </header>
+      <div class="card ms-card">
+        <p class="ms-intro">Der Zahlenstrahl liegt quer durch die Landschaft. Triff die Zielzahl – erst nach einem Treffer läuft dein Schütze hin und schießt von dort weiter. Wo ein Pfeil landet, erscheint die Zahl. <b>Halbleer:</b> nur Punkte und wenige Zahlen. <b>Erst schätzen:</b> Tippe vorher, wo die Zielzahl liegt – nah dran gibt einen Bonuspunkt. Der Flug ist der <b>Bogen am Rechenstrich</b>: Startzahl ± Bogenlänge = Landezahl.</p>
+        <div class="ms-group"><div class="ms-label">Zahlenraum</div><div class="segs" id="ms-range"></div></div>
+        <div class="ms-group"><div class="ms-label">Richtung</div><div class="segs" id="ms-dir"></div></div>
+        <div class="ms-group"><div class="ms-label">Beschriftung</div><div class="segs" id="ms-labels"></div></div>
+        <div class="ms-group"><div class="ms-label">Zielzahl</div><div class="segs" id="ms-target"></div></div>
+        <div class="ms-group"><div class="ms-label">Ablauf</div><div class="segs" id="ms-flow"></div></div>
+        <div class="ms-group"><div class="ms-label">Zielhilfe</div><div class="segs" id="ms-help"></div></div>
+        <div class="ms-group"><div class="ms-label">Landschaft</div><div class="segs wrap" id="ms-theme"></div></div>
+        <div class="ms-group"><div class="ms-label">Länge</div><div class="segs" id="ms-goal"></div></div>
+        <div class="ms-foot"><span id="ms-best"></span><button class="btn primary" id="ms-start">Los geht’s</button></div>
+      </div>
+    </section>
+
+    <!-- Pause -->
+    <section id="pause" class="screen dim" hidden>
+      <div class="card small-card">
+        <h2>Pause</h2>
+        <button class="btn primary" id="p-resume">Weiter</button>
+        <button class="btn" id="p-restart">Neu starten</button>
+        <button class="btn ghost" id="p-menu">Hauptmenü</button>
+      </div>
+    </section>
+
+    <!-- Ergebnis -->
+    <section id="result" class="screen dim" hidden>
+      <div class="card result-card">
+        <h2 id="r-title"></h2>
+        <div class="r-body">
+          <canvas id="r-face" width="320" height="320"></canvas>
+          <div class="r-info">
+            <div class="r-score"><span id="r-score">0</span><small id="r-max"></small></div>
+            <div class="stars" id="r-stars"><span>★</span><span>★</span><span>★</span></div>
+            <div class="r-detail" id="r-detail"></div>
+            <div class="r-msg" id="r-msg"></div>
+          </div>
+        </div>
+        <div class="r-buttons">
+          <button class="btn primary" id="r-next">Weiter</button>
+          <button class="btn" id="r-again">Nochmal</button>
+          <button class="btn ghost" id="r-menu">Menü</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
