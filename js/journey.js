@@ -15,11 +15,14 @@
 // Route: 13 Landschaften (der Schütze zieht sich jeweils passend um), danach die Floßfahrt:
 // Ziel ist ein anderes Boot, nach dem Treffer fährt er hin, springt hinüber und fährt damit
 // weiter. Nach dem letzten Boot ist der Strand das Ziel – dort wartet der Liegestuhl.
+// Die ersten Boote fahren auf glattem Wasser, danach kommt Dünung auf: Floß und Zielboot
+// schaukeln langsam, der Schütze kippt mit, und damit ändert sich der Winkel des Bogens.
+// Dazu liegen die Boote etwas weiter weg. Wer mehrmals danebenschießt, bekommt ruhigeres Wasser.
 
 import { FLAT_THEMES, ROUTE, WATER_THEME, SUNSET_THEME, TARGETS_PER_LAND, WATER_TARGETS } from './flatthemes.js';
 import { Vacation } from './vacation.js';
 import { Cam2D, Terrain, WaterTerrain, drawWorld, drawArrow, drawTrail, drawArcher, drawPuff, drawLounger, launchPoint, Particles, vignette } from './flat.js';
-import { BOAT_TYPES, DECK, bobOf, drawBoat, drawWaterFront, drawWake, drawSplash, drawBeach } from './boats.js';
+import { BOAT_TYPES, DECK, bobOf, calmBob, deckAt, drawBoat, drawWaterFront, drawWake, drawSplash, drawBeach } from './boats.js';
 import { clamp, lerp, easeOut, easeInOut } from './util.js';
 
 const $ = (s) => document.querySelector(s);
@@ -35,6 +38,8 @@ export const DRAW_TIME = 1.0;       // Sekunden bis zur vollen Spannung
 export const V_MIN = 0.35;          // Kraft bei sofortigem Loslassen (Anteil von VMAX)
 const HEARTS = 5;    // Herzen nach der Übungsstrecke
 const PRACTICE = 8;  // Ziele in der Übungsstrecke (Einstellung „Automatisch“: bis dahin kein Ausscheiden)
+// Dünung auf dem Wasser je Ziel (Index = schon erreichte Boote): zwei Boote ruhig, dann wird es welliger
+const SEA_STEPS = [0, 0, 0.45, 0.7, 0.85, 1, 1, 1];
 
 export function tensionOf(hold) { return easeOut(clamp(hold / DRAW_TIME, 0, 1)); }
 export function speedOf(tension) { return VMAX * lerp(V_MIN, 1, tension); }
@@ -148,8 +153,10 @@ export class Journey {
     this.boat = { x: x0, w: 1.9, deck: DECK.floss, type: 'floss' };
     this.terrain.boats.push(this.boat);
     this.tboat = null;
+    this.seaGoal = 0;
+    this.waveTold = false;
     this.ax = x0;
-    this.ay = this.terrain.h(x0);
+    this.ay = this.boat.deck;
     this.stuck = [];
     this.flags = [];
     this.waterHits = 0;
@@ -204,10 +211,11 @@ export class Journey {
   }
 
   // Flug simulieren: Landepunkt (x) bei Winkel und Geschwindigkeit, optional Flugspur
-  sim(ang, v, wind, trail) {
-    const lp = launchPoint(this.ax, this.ay, this.face, ang);
+  // still: ohne Schaukeln rechnen (zum Ausmessen eines neuen Ziels)
+  sim(ang, v, wind, trail, still) {
+    const lp = this.launch(ang, still);
     let x = lp.x, y = lp.y;
-    let vx = this.face * v * Math.cos(ang), vy = v * Math.sin(ang);
+    let vx = this.face * v * Math.cos(lp.a), vy = v * Math.sin(lp.a);
     const h = 1 / 120;
     if (trail) trail.push(x, y);
     for (let i = 0; i < 1400; i++) {
@@ -235,7 +243,7 @@ export class Journey {
     const T = DRAW_TIME + this.period;
     const xs = [];
     for (let t = 0; t <= T + 1e-9; t += dt) {
-      xs.push(this.sim(sweepAngle(t, this.mid, this.amp, this.period), this.vOf(tensionOf(t)), this.wind));
+      xs.push(this.sim(sweepAngle(t, this.mid, this.amp, this.period), this.vOf(tensionOf(t)), this.wind, null, true));
     }
     return { dt, xs };
   }
@@ -281,8 +289,16 @@ export class Journey {
   // Auf dem Wasser: das nächste Boot – oder nach dem letzten Boot der Strand
   makeWaterTarget(D) {
     const T = this.terrain;
+    const sea = SEA_STEPS[Math.min(this.waterHits, SEA_STEPS.length - 1)];
+    this.seaGoal = sea;
+    if (sea > 0 && !this.waveTold) {
+      this.waveTold = true;
+      this.app.banner('Wellen!', 'Jetzt schaukelt dein Boot – und der Bogen schaukelt mit.', 3000);
+    }
+    // bei Wellen liegen die Ziele etwas weiter weg
+    if (sea > 0) D = { ...D, dMin: lerp(D.dMin, 23, sea), dMax: Math.max(D.dMax, 37) };
     if (this.waterHits >= WATER_TARGETS) {
-      T.beachX = this.ax + this.boat.w + 11;
+      T.beachX = this.ax + this.boat.w + lerp(11, 16, sea);
       const w = D.w * 1.2;
       // Ziel nah am Ufer, damit der Liegestuhl nicht weit vom Wasser steht
       const zx = clamp(this.pickX(D, (x) => x - w > T.beachX + 1.5 && x + w < T.beachX + 10, w), T.beachX + 1.5 + w, T.beachX + 10 - w);
@@ -327,6 +343,42 @@ export class Journey {
     return true;
   }
 
+  // Auf dem Wasser: Neigung (rad, gegen den Uhrzeigersinn) und Heben des Boots unter dem Schützen
+  rollNow() {
+    if (!this.water || this.onLand || !this.boat) return 0;
+    return this.hopU ? this.hopRoll || 0 : this.boat.roll || 0;
+  }
+  bobNow() { return this.water && !this.onLand && !this.hopU && this.boat ? bobOf(this.boat, this.time) : 0; }
+
+  // Wo und in welchem Winkel der Pfeil losfliegt. ang ist der Bogenwinkel gegenüber dem Körper;
+  // kippt das Boot, kippt der Schütze mit (Drehung um die Füße).
+  launch(ang, still) {
+    const r = still ? 0 : this.rollNow();
+    const y0 = this.ay + (still ? 0 : this.bobNow());
+    const lp = launchPoint(this.ax, y0, this.face, ang);
+    if (!r) return { x: lp.x, y: lp.y, a: ang };
+    const dx = lp.x - this.ax, dy = lp.y - y0, c = Math.cos(r), s = Math.sin(r);
+    return { x: this.ax + dx * c - dy * s, y: y0 + dx * s + dy * c, a: ang + r * this.face };
+  }
+
+  // Dünung nachführen: Stärke langsam anpassen, Boote heben, senken und neigen
+  updateSea(dt) {
+    const T = this.terrain;
+    T.t = this.time;
+    // Wellenhöhe passt sich der Stufe an: Bei langsamem Bogen wirkt das Kippen stärker, also
+    // kleinere Wellen; geübte Schützen bekommen höhere (bis knapp 9° Neigung).
+    // Nach mehreren Fehlschüssen wird das Wasser ruhiger, am Strand legt es sich ganz.
+    const byLevel = lerp(0.75, 1.3, clamp((this.level - 8) / 16, 0, 1));
+    const mercy = Math.max(0.55, 1 - 0.15 * Math.max(0, this.missStreak - 1));
+    const goal = this.onLand ? 0 : (this.seaGoal || 0) * byLevel * mercy;
+    const d = goal - T.sea;
+    T.sea += Math.sign(d) * Math.min(Math.abs(d), dt * (d > 0 ? 0.2 : 0.35));
+    for (const b of T.boats) {
+      b.bob = calmBob(b, this.time) + T.swell(b.x);
+      b.roll = T.sea > 0 ? Math.atan(T.swellSlope(b.x)) : 0;
+    }
+  }
+
   // Abschuss mit der aktuellen Spannung (Zahlenstrahl: eigener Abschuss)
   shoot() { this.fire(this.ang, this.aimV(), tensionOf(this.hold)); }
 
@@ -338,8 +390,8 @@ export class Journey {
 
   fire(ang, v, ten) {
     const a = this.app;
-    const lp = launchPoint(this.ax, this.ay, this.face, ang);
-    this.arrow = { x: lp.x, y: lp.y, vx: this.face * v * Math.cos(ang), vy: v * Math.sin(ang) };
+    const lp = this.launch(ang);
+    this.arrow = { x: lp.x, y: lp.y, vx: this.face * v * Math.cos(lp.a), vy: v * Math.sin(lp.a) };
     this.trail = [lp.x, lp.y];
     this.relAng = ang;
     this.relTension = ten;
@@ -360,7 +412,13 @@ export class Journey {
     const st = { x, y, dx, dy, hit: inZone };
     const T = this.terrain;
     const wet = this.water && !(T.deck(x) > -1) && T.floor(x) < 0.02;
-    if (this.water && inZone && this.tboat) { st.boat = this.tboat; st.bx = x - this.tboat.x; }
+    if (this.water && inZone && this.tboat) {
+      const tb = this.tboat;
+      st.boat = tb;
+      st.bx = x - tb.x;
+      st.by = y - deckAt(tb, x, this.time);
+      st.r0 = tb.roll || 0;
+    }
     if (wet) {
       st.sink = this.time;
       this.splashes.push({ x, t: this.time });
@@ -546,6 +604,7 @@ export class Journey {
     if (this.lounging) this.vac.update(dt);
     if (this.water) {
       for (const b of this.terrain.boats) if (b.drift) b.x -= dt * 0.45;
+      this.updateSea(dt);
       this.stuck = this.stuck.filter((s) => !s.sink || this.time - s.sink < 1.2);
       this.splashes = this.splashes.filter((s) => this.time - s.t < 1.5);
     }
@@ -563,24 +622,28 @@ export class Journey {
       const to = Math.max(st.to, b.x);
       b.x = Math.min(to, b.x + (this.walkFast ? 11 : 7) * dt);
       this.ax = b.x;
-      this.ay = this.terrain.h(this.ax);
+      this.ay = b.deck;
       if (b.x >= to - 1e-6) this.steps.shift();
     } else if (st.type === 'hop') {
       if (st.u == null) {
         st.u = 0;
         st.x0 = this.ax;
-        st.y0 = this.ay;
+        st.from = this.boat;
         this.app.sound.hop();
       }
       st.u = Math.min(1, st.u + dt / 0.55);
       const e = easeInOut(st.u);
-      const y1 = st.boat ? st.boat.deck : this.terrain.floor(st.to);
+      // Absprung und Landung schaukeln mit (kein Ruck am Anfang und Ende)
+      const y0 = deckAt(st.from, st.x0, this.time);
+      const y1 = st.boat ? deckAt(st.boat, st.to, this.time) : this.terrain.floor(st.to);
       this.ax = lerp(st.x0, st.to, e);
-      this.ay = lerp(st.y0, y1, e);
+      this.ay = lerp(y0, y1, e);
       this.hopU = st.u;
+      this.hopRoll = lerp(st.from.roll || 0, st.boat ? st.boat.roll || 0 : 0, e);
       if (st.u >= 1) {
         this.hopU = 0;
-        this.ay = y1;
+        this.hopRoll = 0;
+        this.ay = st.boat ? st.boat.deck : y1;
         this.boat.drift = true;
         if (st.boat) this.boat = st.boat;
         else this.onLand = true;
@@ -761,7 +824,9 @@ export class Journey {
     const cam = this.cam;
     cam.W = W;
     cam.H = H;
-    const T = this.terrain;
+    const T0 = this.terrain;
+    // auf dem Wasser ohne Schaukeln: das Bild soll ruhig bleiben, die Boote schaukeln darin
+    const T = T0.hs ? { h: (x) => T0.hs(x) } : T0;
     const f = this.face;
     const ph = this.phase;
     const fin = ph === 'finale' || (ph === 'over' && this.lounging);
@@ -854,8 +919,8 @@ export class Journey {
         if (this.lounging) this.vac.drawProps(ctx, cam);
       }
       for (const b of T.boats) drawBoat(ctx, cam, b, this.time);
-      if (ph === 'sail' && this.steps && this.steps[0] && this.steps[0].type === 'sail') drawWake(ctx, cam, this.boat, this.time, 1);
-      drawWaterFront(ctx, cam, T.boats, this.theme, this.time);
+      if (ph === 'sail' && this.steps && this.steps[0] && this.steps[0].type === 'sail') drawWake(ctx, cam, this.boat, this.time, 1, T);
+      drawWaterFront(ctx, cam, T.boats, this.theme, this.time, T);
     }
     // Zielbereich
     const hideZone = ph === 'walk' || ph === 'sail' || ph === 'finale' || ph === 'toWater' || this.lounging;
@@ -872,8 +937,12 @@ export class Journey {
     // Pfeile im Boden, im Boot oder versinkend im Wasser
     for (const s of this.stuck) {
       if (s.boat) {
-        const yb = s.y + bobOf(s.boat, this.time);
-        drawArrow(ctx, cam, s.boat.x + s.bx + s.dx * 0.22, yb + s.dy * 0.22, s.dx, s.dy);
+        // steckt im Boot: schaukelt und kippt mit
+        const b = s.boat, xb = b.x + s.bx;
+        const yb = deckAt(b, xb, this.time) + (s.by || 0);
+        const r = (b.roll || 0) - (s.r0 || 0), c = Math.cos(r), sn = Math.sin(r);
+        const dx = s.dx * c - s.dy * sn, dy = s.dx * sn + s.dy * c;
+        drawArrow(ctx, cam, xb + dx * 0.22, yb + dy * 0.22, dx, dy);
       } else if (s.sink) {
         const u = (this.time - s.sink) / 1.2;
         drawArrow(ctx, cam, s.x + s.dx * 0.22, s.y + s.dy * 0.22 - u * 0.5, s.dx, s.dy, { alpha: clamp(1 - u, 0, 1) });
@@ -883,9 +952,18 @@ export class Journey {
     const aiming = ph === 'aim' || ph === 'intro';
     const walking = ph === 'walk' || this.walking;
     const ten = this.drawFrac();
-    const bob = this.water && !this.onLand && !this.hopU && this.boat ? bobOf(this.boat, this.time) : 0;
+    const bob = this.bobNow();
+    const roll = this.rollNow();
     if (this.lounging) this.vac.drawActor(ctx, cam);
     else {
+      // auf schaukelndem Boot kippt der Schütze mit (um die Füße)
+      ctx.save();
+      if (roll) {
+        const fx = cam.sx(this.ax), fy = cam.sy(this.ay + bob);
+        ctx.translate(fx, fy);
+        ctx.rotate(-roll);
+        ctx.translate(-fx, -fy);
+      }
       drawArcher(ctx, cam, {
         x: this.ax,
         y: this.ay + bob,
@@ -901,9 +979,10 @@ export class Journey {
         outfit: this.outfit || this.theme.outfit,
         hop: this.hopU || 0,
       });
+      ctx.restore();
     }
     if (this.puffAt != null) drawPuff(ctx, cam, this.lounging ? this.chairX : this.ax, (this.lounging ? this.terrain.h(this.chairX) : this.ay + bob), this.time - this.puffAt);
-    if (this.splashes) for (const sp of this.splashes) drawSplash(ctx, cam, sp, this.time);
+    if (this.splashes) for (const sp of this.splashes) drawSplash(ctx, cam, sp, this.time, this.water ? this.terrain : null);
     // Pfeil im Flug
     if (this.arrow) {
       const ar = this.arrow;
@@ -975,7 +1054,7 @@ export class Journey {
     ctx.lineCap = 'round';
     // auf dem Wasser: gerade Leiste auf Deckhöhe des Zielboots (schaukelt mit)
     const tb = this.water && !z.beach ? this.tboat : null;
-    const yOf = tb ? () => cam.sy(tb.deck + bobOf(tb, this.time)) : (x) => cam.sy(T.h(x));
+    const yOf = tb ? (x) => cam.sy(deckAt(tb, x, this.time)) : (x) => cam.sy(T.h(x));
     const band = (x0, x1, col, w, dy = 0) => {
       ctx.strokeStyle = col;
       ctx.lineWidth = w;
@@ -1007,7 +1086,7 @@ export class Journey {
     const rise = easeOut(clamp(age / 0.45, 0, 1));
     if (rise <= 0) return;
     const fx = f.boat ? f.boat.x + f.bx - 0.25 : f.x - 0.25;
-    const x = cam.sx(fx), y = cam.sy(f.boat ? f.boat.deck + bobOf(f.boat, this.time) : this.terrain.h(fx));
+    const x = cam.sx(fx), y = cam.sy(f.boat ? deckAt(f.boat, fx, this.time) : this.terrain.h(fx));
     const ph = k * 2.2 * rise;
     ctx.save();
     ctx.lineCap = 'round';

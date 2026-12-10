@@ -11,8 +11,11 @@ export const BOAT_TYPES = ['ruderboot', 'kanu', 'schwan', 'ente', 'segelboot', '
 // Höhe des Decks über dem Wasser (Meter): darauf landen Pfeile und steht der Schütze
 export const DECK = { floss: 0.42, ruderboot: 0.6, kanu: 0.5, schwan: 0.62, ente: 0.75, segelboot: 0.62, luftmatratze: 0.3 };
 
-// sanftes Schaukeln (nur optisch)
-export function bobOf(b, t) { return Math.sin(t * 1.6 + b.x * 0.7) * 0.05; }
+// sanftes Schaukeln; bei Dünung setzt die Wanderung b.bob (auf und ab) und b.roll (Neigung)
+export function calmBob(b, t) { return Math.sin(t * 1.6 + b.x * 0.7) * 0.05; }
+export function bobOf(b, t) { return b.bob != null ? b.bob : calmBob(b, t); }
+// Deckhöhe bei x (mit Schaukeln und Neigung): darauf stecken Pfeile und Fahnen
+export function deckAt(b, x, t) { return b.deck + bobOf(b, t) + (x - b.x) * Math.tan(b.roll || 0); }
 
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -38,7 +41,7 @@ export function drawBoat(ctx, cam, b, t) {
   const x0 = cam.sx(b.x - b.w), x1 = cam.sx(b.x + b.w), xm = cam.sx(b.x);
   const L = x1 - x0;
   const yd = cam.sy(b.deck + bob);
-  const tilt = Math.sin(t * 1.3 + b.x) * 0.02;
+  const tilt = Math.sin(t * 1.3 + b.x) * 0.02 - (b.roll || 0);
   ctx.save();
   ctx.translate(xm, yd);
   ctx.rotate(tilt);
@@ -178,7 +181,7 @@ export function drawBoat(ctx, cam, b, t) {
 }
 
 // Wasser vor dem Rumpf: lässt die Boote im Wasser liegen
-export function drawWaterFront(ctx, cam, boats, th, t) {
+export function drawWaterFront(ctx, cam, boats, th, t, terrain) {
   const k = cam.s;
   ctx.save();
   for (const b of boats) {
@@ -190,16 +193,17 @@ export function drawWaterFront(ctx, cam, boats, th, t) {
     const n = Math.max(6, Math.ceil((sb - sa) / 6));
     for (let i = 0; i <= n; i++) {
       const x = lerp(xa, xb, i / n);
-      pts.push([cam.sx(x), waterY(cam, x, t) + k * 0.06]);
+      pts.push([cam.sx(x), waterY(cam, x, t, terrain) + k * 0.06]);
     }
+    const yl = Math.max(...pts.map((p) => p[1]));
     const g = ctx.createLinearGradient(0, pts[0][1], 0, pts[0][1] + k * 0.6);
     g.addColorStop(0, hexA(th.ground.top, 0.82));
     g.addColorStop(1, hexA(th.ground.top, 0.95));
     ctx.fillStyle = g;
     ctx.beginPath();
     pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
-    ctx.lineTo(sb, pts[0][1] + k * 0.7);
-    ctx.lineTo(sa, pts[0][1] + k * 0.7);
+    ctx.lineTo(sb, yl + k * 0.7);
+    ctx.lineTo(sa, yl + k * 0.7);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.75)';
@@ -212,10 +216,11 @@ export function drawWaterFront(ctx, cam, boats, th, t) {
 }
 
 // Kielwasser hinter einem fahrenden Boot
-export function drawWake(ctx, cam, b, t, amount) {
+export function drawWake(ctx, cam, b, t, amount, terrain) {
   if (amount <= 0.02) return;
   const k = cam.s;
-  const xs = cam.sx(b.x - b.w), y = cam.sy(0);
+  const sw = (x) => (terrain && terrain.swell ? terrain.swell(x) : 0);
+  const xs = cam.sx(b.x - b.w);
   ctx.save();
   ctx.strokeStyle = `rgba(255,255,255,${0.65 * amount})`;
   ctx.lineWidth = clamp(k * 0.06, 1.5, 3);
@@ -223,11 +228,12 @@ export function drawWake(ctx, cam, b, t, amount) {
   for (let i = 0; i < 4; i++) {
     const ph = (t * 1.8 + i / 4) % 1;
     const x = xs - ph * k * 3.2;
+    const y = cam.sy(sw(cam.wx(x)));
     const len = k * (0.5 + ph * 0.6);
     ctx.globalAlpha = 1 - ph;
     ctx.beginPath(); ctx.moveTo(x, y + k * 0.02); ctx.lineTo(x - len, y + k * (0.04 + ph * 0.1)); ctx.stroke();
   }
-  const bow = cam.sx(b.x + b.w);
+  const bow = cam.sx(b.x + b.w), y = cam.sy(sw(b.x + b.w));
   ctx.globalAlpha = amount;
   ctx.fillStyle = 'rgba(255,255,255,0.8)';
   for (let i = 0; i < 3; i++) {
@@ -237,11 +243,11 @@ export function drawWake(ctx, cam, b, t, amount) {
 }
 
 // Spritzer und Ringe, wenn ein Pfeil ins Wasser fällt
-export function drawSplash(ctx, cam, s, t) {
+export function drawSplash(ctx, cam, s, t, terrain) {
   const age = t - s.t;
   if (age < 0 || age > 1.4) return;
   const k = cam.s;
-  const x = cam.sx(s.x), y = cam.sy(0);
+  const x = cam.sx(s.x), y = cam.sy(terrain && terrain.swell ? terrain.swell(s.x) : 0);
   ctx.save();
   ctx.strokeStyle = `rgba(255,255,255,${0.7 * (1 - age / 1.4)})`;
   ctx.lineWidth = clamp(k * 0.05, 1.2, 2.5);

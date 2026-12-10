@@ -633,12 +633,27 @@ export class Terrain {
 }
 
 // ---------- Wasser (Floßfahrt): Spiegel bei 0, Boote mit Deck, am Ende ein Strand ----------
+// Gegen Ende kommt Dünung auf: lange, langsame Wellen laufen Richtung Strand. Die Boote reiten
+// darauf (heben, senken, neigen sich), und weil der Schütze mitkippt, ändert sich sein Bogenwinkel.
+export const SWELL_A = 0.3;                 // Wellenhöhe (m) bei voller Dünung
+export const SWELL_K = (Math.PI * 2) / 16;  // Wellenlänge 16 m
+export const SWELL_W = (Math.PI * 2) / 4.6; // eine Welle alle 4,6 s
 export class WaterTerrain {
   constructor() {
     this.boats = [];
     this.beachX = null;
     this.water = true;
+    this.sea = 0; // Stärke der Dünung (0 = spiegelglatt, 1 = voll)
+    this.t = 0;   // Zeit für die Wellen
   }
+  // Höhe der Dünung bei x (vor dem Strand läuft sie flach aus)
+  swell(x) {
+    if (!(this.sea > 0)) return 0;
+    let a = this.sea * SWELL_A;
+    if (this.beachX != null) a *= clamp((this.beachX - 1 - x) / 10, 0, 1);
+    return a * Math.sin(SWELL_K * x - SWELL_W * this.t);
+  }
+  swellSlope(x) { return this.sea > 0 ? (this.swell(x + 0.25) - this.swell(x - 0.25)) / 0.5 : 0; }
   // Grund: tief, nur vor dem Strand steigt er an und kommt bei beachX aus dem Wasser
   floor(x) {
     if (this.beachX == null) return -8;
@@ -647,20 +662,31 @@ export class WaterTerrain {
     if (d < 0) return Math.max(-80, d * 0.5 - 0.06 * d * d);
     return 0.9 * smooth(clamp(d / 4, 0, 1)) + 0.12 * Math.sin(d * 0.35) * clamp((d - 4) / 4, 0, 1);
   }
+  // Deck mit Schaukeln (b.bob: auf und ab, b.roll: Neigung; setzt die Wanderung jedes Bild)
   deck(x) {
+    let y = -Infinity;
+    for (const b of this.boats) {
+      if (!b.gone && Math.abs(x - b.x) <= b.w) y = Math.max(y, b.deck + (b.bob || 0) + (x - b.x) * Math.tan(b.roll || 0));
+    }
+    return y;
+  }
+  // Deck ohne Schaukeln (für die Kamera, damit das Bild ruhig bleibt)
+  deck0(x) {
     let y = -Infinity;
     for (const b of this.boats) if (!b.gone && Math.abs(x - b.x) <= b.w) y = Math.max(y, b.deck);
     return y;
   }
   // Worauf ein Pfeil trifft: Wasser, Strand oder Deck
-  h(x) { return Math.max(0, this.floor(x), this.deck(x)); }
+  h(x) { return Math.max(this.swell(x), this.floor(x), this.deck(x)); }
+  hs(x) { return Math.max(0, this.floor(x), this.deck0(x)); }
   slope(x) { return (this.h(x + 0.4) - this.h(x - 0.4)) / 0.8; }
-  decoY(x) { return this.floor(x) > -0.4 || this.deck(x) > -1 ? null : 0; }
+  decoY(x) { return this.floor(x) > -0.4 || this.deck0(x) > -1 ? null : this.swell(x); }
 }
 
-// Wasserspiegel in Bildschirm-y (mit leichten Wellen)
-export function waterY(cam, x, t) {
-  return cam.sy(0) + Math.sin(x * 1.2 + t * 1.7) * cam.s * 0.035 + Math.sin(x * 0.45 - t * 0.9) * cam.s * 0.03;
+// Wasserspiegel in Bildschirm-y (mit leichten Wellen, dazu die Dünung, wenn terrain sie hat)
+export function waterY(cam, x, t, terrain) {
+  const sw = terrain && terrain.swell ? terrain.swell(x) : 0;
+  return cam.sy(sw) + Math.sin(x * 1.2 + t * 1.7) * cam.s * 0.035 + Math.sin(x * 0.45 - t * 0.9) * cam.s * 0.03;
 }
 
 function drawWater(ctx, cam, terrain, th, t) {
@@ -687,7 +713,7 @@ function drawWater(ctx, cam, terrain, th, t) {
   const xs = [];
   for (let sx = -10; sx < xs1; sx += step) xs.push(sx);
   xs.push(xs1);
-  const surf = (sx) => waterY(cam, cam.wx(sx), t);
+  const surf = (sx) => waterY(cam, cam.wx(sx), t, terrain);
   ctx.beginPath();
   xs.forEach((sx, i) => (i ? ctx.lineTo(sx, surf(sx)) : ctx.moveTo(sx, surf(sx))));
   for (let i = xs.length - 1; i >= 0; i--) {
