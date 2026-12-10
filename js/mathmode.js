@@ -2,17 +2,27 @@
 // Der Strahl liegt auf den Hügeln, man sieht immer nur einen Ausschnitt. Anders als auf der
 // Wanderung steht der Bogen fest in der richtigen Richtung: Halten zählt die Weite gleichmäßig
 // hoch (Zahl für Zahl), Loslassen schießt – und der Pfeil landet genau auf der Zahl, die gerade
-// angezeigt wird. Erst nach einem Treffer geht der Schütze zur Landestelle und schießt weiter.
+// angezeigt wird. Wie der Bogen auf der Wanderung läuft die Weite dabei immer wieder hoch und
+// runter: erst von 1 bis etwas über die gesuchte Weite, dann in einem Band darum herum. Wer die
+// Zahl verpasst, wartet, bis sie wiederkommt. Das Band liegt zufällig um die Weite, damit seine
+// Mitte nichts verrät. Erst nach einem Treffer geht der Schütze zur Landestelle und schießt weiter.
 //
 // Beschriftung „halbleer“: nur Markierungspunkte und wenige Ankerzahlen. Wo ein Pfeil landet,
-// erscheint die Zahl. Ziel „Erst schätzen“: Vor dem Schuss tippt man, wo die Zielzahl liegt –
-// gut geschätzt gibt einen Bonuspunkt, danach ist der Zielbereich als Tipp markiert.
+// erscheint die Zahl. Ziel „Erst schätzen“: Über dem Strahl schwebt eine große Fahne mit der
+// Zielzahl und Fragezeichen. Man tippt, wo sie hingehört, die Fahne fliegt dorthin, dann zeigt
+// sich die echte Stelle – gut geschätzt gibt einen Bonuspunkt.
 // Der Pfeilflug ist der Bogen am Rechenstrich: Startzahl ± Bogenlänge = Landezahl.
+//
+// Zahlenstrahl-Reise: wie die Wanderung ein Weg durch die Landschaften, Station für Station.
+// Sie beginnt beim Zahlenstrahl bis 20 und geht über 100 und 1000 bis zur Million. In jedem
+// Zahlenraum erst Zahlen finden (Ziel gezeigt), dann schätzen, dann rückwärts oder gemischt
+// und rechnen. Ein Deckel begrenzt, wie weit die Reise geht; am Ende wartet das Große Finale
+// mit Feuerwerk. Innerhalb einer Station passt sich der Zielbereich wie gewohnt an.
 
-import { FLAT_THEMES, PLAIN_THEME } from './flatthemes.js';
+import { FLAT_THEMES, PLAIN_THEME, FINALE_THEME } from './flatthemes.js';
 import { Terrain, Particles } from './flat.js';
 import { Journey } from './journey.js';
-import { clamp, lerp } from './util.js';
+import { clamp, lerp, easeInOut } from './util.js';
 
 const TAU = Math.PI * 2;
 const $ = (s) => document.querySelector(s);
@@ -25,13 +35,46 @@ const FONT = 'ui-rounded, "SF Pro Rounded", system-ui, sans-serif';
 //   dot/dotMid/anchor/strong: kleine und größere Punkte, beschriftete und hervorgehobene Zahlen (halbleer)
 //   minJ/maxJ: Sprungweiten · est: Schätz-Toleranz · big: Stufe für die Zerlegung im Tipp
 //   rate: so viele Schritte zählt die Weite beim Halten pro Sekunde hoch
+//   swing: so viele Schritte (min, max) reicht das Band, in dem die Weite pendelt, unter und über die gesuchte Weite
 const CFG = {
-  10: { step: 1, u: 5.0, fine: 1, mid: 5, label: 1, dot: 1, dotMid: 5, anchor: 5, strong: 10, minJ: 2, maxJ: 6, est: 1, big: 5, rate: 2.2 },
-  20: { step: 1, u: 3.6, fine: 1, mid: 5, label: 1, dot: 1, dotMid: 5, anchor: 5, strong: 10, minJ: 3, maxJ: 9, est: 1, big: 10, rate: 2.8 },
-  100: { step: 1, u: 1.1, fine: 1, mid: 5, label: 10, dot: 5, dotMid: 10, anchor: 10, strong: 50, minJ: 10, maxJ: 30, est: 4, big: 10, rate: 8 },
-  1000: { step: 10, u: 0.11, fine: 10, mid: 50, label: 100, dot: 50, dotMid: 100, anchor: 100, strong: 500, minJ: 100, maxJ: 300, est: 40, big: 100, rate: 8 },
+  10: { step: 1, u: 5.0, fine: 1, mid: 5, label: 1, dot: 1, dotMid: 5, anchor: 5, strong: 10, minJ: 2, maxJ: 6, est: 1, big: 5, rate: 2.2, swing: [2, 3] },
+  20: { step: 1, u: 3.6, fine: 1, mid: 5, label: 1, dot: 1, dotMid: 5, anchor: 5, strong: 10, minJ: 3, maxJ: 9, est: 1, big: 10, rate: 2.8, swing: [2, 4] },
+  100: { step: 1, u: 1.1, fine: 1, mid: 5, label: 10, dot: 5, dotMid: 10, anchor: 10, strong: 50, minJ: 10, maxJ: 30, est: 4, big: 10, rate: 8, swing: [4, 10] },
+  1000: { step: 10, u: 0.11, fine: 10, mid: 50, label: 100, dot: 50, dotMid: 100, anchor: 100, strong: 500, minJ: 100, maxJ: 300, est: 40, big: 100, rate: 8, swing: [4, 10] },
 };
+// Große Zahlenräume wie bis 1000 aufgebaut, nur gröber: 100 Schritte auf dem Strahl
+for (const R of [10000, 100000, 1000000]) {
+  const s = R / 100;
+  CFG[R] = { step: s, u: 110 / R, fine: s, mid: 5 * s, label: 10 * s, dot: 5 * s, dotMid: 10 * s, anchor: 10 * s, strong: 50 * s, minJ: 10 * s, maxJ: 30 * s, est: 4 * s, big: 10 * s, rate: 8, swing: [4, 10] };
+}
+
+// Stationen der Zahlenstrahl-Reise (land: Landschaft in der Reihenfolge der Wanderung).
+// entry: Einstieg in einen Zahlenraum, dort darf man auch ohne Vorlauf beginnen.
+export const TRIP = [
+  { range: 20, dir: 'fwd', labels: 'full', target: 'show', flow: 'aim', what: 'Zahlen finden', entry: true },
+  { range: 20, dir: 'fwd', labels: 'half', target: 'estimate', flow: 'aim', what: 'Erst schätzen, dann schießen' },
+  { range: 20, dir: 'mix', labels: 'half', target: 'estimate', flow: 'aim', what: 'Vorwärts und rückwärts' },
+  { range: 100, dir: 'fwd', labels: 'full', target: 'show', flow: 'aim', what: 'Der Hunderter-Strahl', entry: true },
+  { range: 100, dir: 'fwd', labels: 'half', target: 'estimate', flow: 'aim', what: 'Schätzen bis 100' },
+  { range: 100, dir: 'back', labels: 'half', target: 'estimate', flow: 'aim', what: 'Rückwärts' },
+  { range: 100, dir: 'mix', labels: 'half', target: 'estimate', flow: 'calc', what: 'Erst rechnen, dann schießen' },
+  { range: 1000, dir: 'fwd', labels: 'full', target: 'show', flow: 'aim', what: 'Der Tausender-Strahl', entry: true },
+  { range: 1000, dir: 'fwd', labels: 'half', target: 'estimate', flow: 'aim', what: 'Schätzen bis 1000' },
+  { range: 1000, dir: 'mix', labels: 'half', target: 'estimate', flow: 'shoot', what: 'Wie lang war der Bogen?' },
+  { range: 10000, dir: 'fwd', labels: 'half', target: 'estimate', flow: 'aim', what: 'Bis 10.000', entry: true },
+  { range: 100000, dir: 'mix', labels: 'half', target: 'estimate', flow: 'aim', what: 'Bis 100.000', entry: true },
+  { range: 1000000, dir: 'mix', labels: 'half', target: 'estimate', flow: 'aim', what: 'Bis zur Million', entry: true },
+].map((st, i) => ({ ...st, idx: i, land: i, goal: 5 }));
+// Wählbare Deckel: so weit geht die Reise höchstens
+export const TRIP_CAPS = [20, 100, 1000, 1000000];
+// Stationen bis zum Deckel, dazu das Finale: alles zusammen, vor und zurück, Bogen nennen
+export function tripRoute(cap) {
+  const fin = { range: cap, dir: 'mix', labels: 'half', target: 'estimate', flow: 'shoot', what: 'Alles zusammen – mit Feuerwerk', idx: 'F', finale: true, goal: 6 };
+  return [...TRIP.filter((st) => st.range <= cap), fin];
+}
+export const fmtNum = (n) => fmt(n);
 const FIX_ANG = (40 * Math.PI) / 180; // fester Abschusswinkel im Zahlenstrahl
+const EST_FLY = 0.5; // Sekunden, die die Schätz-Fahne bis zur getippten Stelle fliegt
 
 // Zerlegung eines Sprungs in Teilsprünge (schrittweise über die nächste glatte Zahl)
 export function splitJump(from, to, big) {
@@ -72,22 +115,47 @@ export class MathMode extends Journey {
   numAt(x) { return Math.round(x / this.cfg.u / this.cfg.step) * this.cfg.step; }
 
   // ---------- Start ----------
-  start(settings) {
+  // Zahlenstrahl-Reise ab Station pos (in der Route zum Deckel cap)
+  startTrip(cap, pos = 0) {
+    const route = tripRoute(cap);
+    pos = clamp(pos | 0, 0, route.length - 1);
+    this.start(this.tripSettings(route[pos]), { cap, route, pos, first: pos });
+  }
+  tripSettings(st) {
+    return {
+      range: st.range, dir: st.dir, labels: st.labels, target: st.target, flow: st.flow, help: 'count', goal: st.goal,
+      theme: st.finale ? 13 : st.land, themeObj: st.finale ? FINALE_THEME : null,
+    };
+  }
+  stage() { return this.trip ? this.trip.route[this.trip.pos] : null; }
+  // Pause → Neu starten: dieselbe Station bzw. dieselben Einstellungen
+  restart() {
+    if (this.trip) this.startTrip(this.trip.cap, this.trip.pos);
+    else this.start({ ...this.st });
+  }
+  // Fortschritt der Reise merken
+  markReached() {
+    const st = this.stage();
+    if (!st) return;
+    const t = this.app.store.mathTrip;
+    if (st.finale) t.fin[this.trip.cap] = true;
+    else t.reached = Math.max(t.reached || 0, st.idx);
+    this.app.save();
+  }
+
+  start(settings, trip = null) {
     const a = this.app;
-    this.st = settings;
-    this.R = settings.range;
-    this.cfg = CFG[this.R] || CFG[20];
-    this.goal = settings.goal || 8;
-    this.theme = settings.theme < 0 ? PLAIN_THEME : FLAT_THEMES[settings.theme] || FLAT_THEMES[0];
-    this.prevTheme = null;
-    this.fade = 1;
-    this.particles = new Particles(this.theme);
-    this.terrain = new Terrain(77 + this.R + (settings.theme + 2) * 31, { ampFn: () => 1.7 });
+    this.trip = trip;
     this.time = 0;
     this.phaseT = 0;
-    this.level = 0;
+    // späte Stationen beginnen mit etwas Vorsprung (Zielbereich nicht mehr ganz so breit)
+    this.level = trip ? Math.min(trip.pos * 1.5, 9) : 0;
+    this.curtain = 0;
+    this.puffAt = null;
+    this.fw = [];
+    this.total = 0;
+    this.stagesDone = 0;
     this.missStreak = 0;
-    this.count = 0;
     this.score = 0;
     this.hits = 0;
     this.bulls = 0;
@@ -101,9 +169,49 @@ export class MathMode extends Journey {
     this.hearts = Infinity;
     this.mood = 'idle';
     this.moodAt = 0;
+    this.ghostHinted = false;
+    this.holding = false;
+    this.hold = 0;
+    this.vib = 0;
+    this.wind = 0;
+    this.walkFast = false;
+    this.power = 1;
+    this.applyStage(settings);
+    a.setMode('math');
+    a.showScreen(null);
+    $('#hud').hidden = true;
+    $('#jhud').hidden = true;
+    $('#mhud').hidden = false;
+    $('#mpanel').hidden = true;
+    this.quietUntil = 0;
+    if (trip) {
+      this.markReached();
+      const st = this.stage();
+      a.banner(this.theme.name, `Zahlenstrahl bis ${fmt(this.R)} · ${st.what}`, 2600);
+      this.quietUntil = this.time + 2.4;
+    } else {
+      const dirTxt = { fwd: 'vorwärts', back: 'rückwärts', mix: 'gemischt' }[settings.dir];
+      a.banner('Zahlenstrahl-Wanderung', `Zahlenraum bis ${fmt(this.R)} · ${dirTxt}`, 2200);
+    }
+    this.phase = 'intro';
+    this.updateHud(true);
+  }
+
+  // Alles, was am Zahlenraum und an der Landschaft hängt (auch beim Wechsel der Station)
+  applyStage(settings) {
+    const a = this.app;
+    this.st = settings;
+    this.R = settings.range;
+    this.cfg = CFG[this.R] || CFG[20];
+    this.goal = settings.goal || 8;
+    this.theme = settings.themeObj || (settings.theme < 0 ? PLAIN_THEME : FLAT_THEMES[settings.theme] || FLAT_THEMES[0]);
+    this.prevTheme = null;
+    this.fade = 1;
+    this.particles = new Particles(this.theme);
+    this.terrain = new Terrain(77 + this.R + (settings.theme + 2) * 31, { ampFn: () => 1.7 });
+    this.count = 0;
     this.ghost = null;
     this.nextGhost = null;
-    this.ghostHinted = false;
     this.arrow = null;
     this.trail = null;
     this.lastTrail = null;
@@ -114,15 +222,9 @@ export class MathMode extends Journey {
     this.split = null;
     this.estMark = null;
     this.keyMark = null;
-    this.holding = false;
-    this.hold = 0;
-    this.vib = 0;
-    this.wind = 0;
-    this.walkFast = false;
     this.Z = null;
     this.L = null;
     this.B = null;
-    this.power = 1;
     this.showTarget = false;
     // Startzahl
     this.face = settings.dir === 'back' ? -1 : 1;
@@ -134,18 +236,170 @@ export class MathMode extends Journey {
     this.relAng = this.ang;
     this.cam.x = this.ax + this.face * 14;
     this.cam.s = 0;
-    a.setMode('math');
-    a.showScreen(null);
-    $('#hud').hidden = true;
-    $('#jhud').hidden = true;
-    $('#mhud').hidden = false;
-    $('#mpanel').hidden = true;
     if (this.theme.ambient) a.sound.ambient(this.theme.ambient);
     else a.sound.stopAmbient();
-    const dirTxt = { fwd: 'vorwärts', back: 'rückwärts', mix: 'gemischt' }[settings.dir];
-    a.banner('Zahlenstrahl-Wanderung', `Zahlenraum bis ${fmt(this.R)} · ${dirTxt}`, 2200);
-    this.phase = 'intro';
-    this.updateHud(true);
+  }
+
+  // Station geschafft: Vorhang, neue Landschaft und neuer Zahlenstrahl
+  nextStage() {
+    this.stagesDone++;
+    this.phase = 'stage';
+    this.phaseT = 0;
+    this.swapped = false;
+    this.app.hint('');
+  }
+  stageUpdate() {
+    const a = this.app;
+    if (!this.swapped && this.phaseT >= 0.7) {
+      this.swapped = true;
+      this.trip.pos++;
+      const st = this.stage();
+      this.applyStage(this.tripSettings(st));
+      // Neues ist erst einmal etwas leichter
+      this.level *= 0.6;
+      this.missStreak = 0;
+      this.markReached();
+      this.puffAt = this.time - 0.35;
+      a.sound.poof();
+      a.banner(st.finale ? 'Großes Finale' : this.theme.name, `Zahlenstrahl bis ${fmt(this.R)} · ${st.what}`, 2800);
+      this.quietUntil = this.time + 2.9;
+      this.updateHud(true);
+    }
+    this.curtain = this.phaseT < 0.7 ? this.phaseT / 0.7 : Math.max(0, 1 - (this.phaseT - 0.7) / 0.7);
+    if (this.phaseT >= 1.4) {
+      this.curtain = 0;
+      this.phase = 'intro';
+      this.phaseT = 0;
+    }
+  }
+
+  // ---------- Feuerwerk (Finale) ----------
+  launchFirework(x, big) {
+    const cols = ['#ff5a5a', '#ffd23f', '#5ad1ff', '#a98bff', '#5ef0a0', '#ff8ad8', '#ffffff'];
+    const c = cols[Math.floor(Math.random() * cols.length)];
+    const c2 = cols[Math.floor(Math.random() * cols.length)];
+    this.fw.push({ rocket: true, x, y: this.terrain.h(x) + 0.3, vx: (Math.random() - 0.5) * 2, vy: 12 + Math.random() * 4 + (big ? 2 : 0), c, c2, t: this.time, life: 0.85 + Math.random() * 0.35, big });
+    this.app.sound.rocket();
+  }
+  updateFireworks(dt) {
+    if (!this.fw || !this.fw.length) return;
+    const out = [];
+    for (const p of this.fw) {
+      const age = this.time - p.t;
+      if (p.rocket) {
+        p.vy -= 9 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        if (age >= p.life) {
+          // zerplatzen: Funken in alle Richtungen
+          const n = p.big ? 60 : 40;
+          const sp = p.big ? 9.5 : 7.5;
+          for (let i = 0; i < n; i++) {
+            const a = (i / n) * TAU + Math.random() * 0.1;
+            const v = sp * (0.75 + Math.random() * 0.35);
+            out.push({ x: p.x, y: p.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, c: i % 3 ? p.c : p.c2, t: this.time, life: 1.3 + Math.random() * 0.5 });
+          }
+          this.app.sound.bang();
+          continue;
+        }
+      } else {
+        if (age >= p.life) continue;
+        p.vx *= Math.exp(-dt * 1.6);
+        p.vy = p.vy * Math.exp(-dt * 1.6) - 3.2 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+      out.push(p);
+    }
+    this.fw = out;
+  }
+  drawFireworks(ctx, cam) {
+    if (!this.fw || !this.fw.length) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const r0 = clamp(cam.s * 0.13, 2.4, 5);
+    ctx.lineCap = 'round';
+    for (const p of this.fw) {
+      const age = this.time - p.t;
+      const x = cam.sx(p.x), y = cam.sy(p.y);
+      if (p.rocket) {
+        ctx.fillStyle = '#fff6d8';
+        ctx.globalAlpha = 1;
+        ctx.beginPath(); ctx.arc(x, y, r0 * 1.2, 0, TAU); ctx.fill();
+        ctx.globalAlpha = 0.5;
+        ctx.strokeStyle = '#ffd68a';
+        ctx.lineWidth = r0;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - p.vx * cam.s * 0.06, y + p.vy * cam.s * 0.06); ctx.stroke();
+      } else {
+        // Funke mit kurzer Leuchtspur und weichem Schein
+        const u = age / p.life;
+        const a = Math.max(0, 1 - u) * (0.8 + 0.2 * Math.sin(age * 30 + p.x));
+        const r = r0 * (1 - u * 0.45);
+        ctx.globalAlpha = a * 0.25;
+        ctx.fillStyle = p.c;
+        ctx.beginPath(); ctx.arc(x, y, r * 2.6, 0, TAU); ctx.fill();
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = p.c;
+        ctx.lineWidth = r;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - p.vx * cam.s * 0.07, y + p.vy * cam.s * 0.07); ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = a * 0.8;
+        ctx.beginPath(); ctx.arc(x, y, r * 0.55, 0, TAU); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Finale geschafft: großes Feuerwerk, dann das Ergebnis
+  finaleEnd() {
+    this.phase = 'celebrate';
+    this.phaseT = 0;
+    this.nextRocket = 0;
+    this.setMood('happy');
+    this.app.sound.fanfare();
+    this.app.banner('Geschafft!', `Du bist durch die ganze Zahlenstrahl-Reise bis ${fmt(this.R)} gekommen.`, 4000);
+  }
+  celebrateUpdate() {
+    if (this.phaseT >= this.nextRocket && this.phaseT < 4.2) {
+      this.nextRocket = this.phaseT + 0.35 + Math.random() * 0.3;
+      const cam = this.cam;
+      this.launchFirework(cam.wx(cam.W * (0.15 + Math.random() * 0.7)), Math.random() < 0.4);
+    }
+    if (this.phaseT > 6) this.overTrip();
+  }
+
+  overTrip() {
+    this.phase = 'over';
+    const a = this.app;
+    const t = a.store.mathTrip;
+    const cap = this.trip.cap;
+    t.done[cap] = (t.done[cap] || 0) + 1;
+    const prev = t.best || 0;
+    if (this.score > prev) t.best = this.score;
+    a.save();
+    a.hint('');
+    $('#r-title').textContent = 'Zahlenstrahl-Reise geschafft!';
+    $('#r-score').textContent = this.score;
+    $('#r-max').textContent = 'Punkte';
+    const parts = [`${this.stagesDone + 1} Stationen`, `${this.hits} Treffer`, `${this.bulls} genau`];
+    if (this.ests) parts.push(`gut geschätzt: ${this.estOk} von ${this.ests}`);
+    if (this.tasks) parts.push(`richtig gerechnet: ${this.correct} von ${this.tasks}`);
+    $('#r-detail').textContent = parts.join(' · ');
+    $('#r-face').hidden = true;
+    $('#r-stars').hidden = true;
+    const from = this.trip.route[this.trip.first].range;
+    $('#r-msg').textContent = `Vom Zahlenstrahl bis ${fmt(from)} bis zum Zahlenstrahl bis ${fmt(cap)}. ${this.score > prev && prev > 0 ? 'Neuer Rekord!' : ''}`;
+    const nx = $('#r-next');
+    nx.hidden = false;
+    nx.textContent = 'Nochmal von vorn';
+    nx.onclick = () => { a.sound.click(); this.startTrip(cap, 0); };
+    const ag = $('#r-again');
+    ag.textContent = 'Zur Reise';
+    ag.onclick = () => { a.sound.click(); a.openTrip(); };
+    $('#r-menu').onclick = () => { a.sound.click(); a.toMenu(); };
+    $('#mpanel').hidden = true;
+    a.sound.star(0);
+    a.showScreen('result');
   }
 
   // Neuer Durchgang: an den Anfang (vorwärts) bzw. ans Ende (rückwärts) des Strahls
@@ -199,6 +453,11 @@ export class MathMode extends Journey {
     this.dir = dir;
     this.B = B;
     this.Z = this.S + dir * B;
+    // Band, in dem die Weite beim Halten pendelt (in Schritten): zufällig unter und über der Weite,
+    // über das Ende des Strahls hinaus nur wenige Schritte
+    const nB = Math.round(B / st), top = Math.round(this.space(dir) / st) + 3;
+    this.swHi = Math.max(nB + 1, Math.min(top, nB + ri(c.swing[0], c.swing[1])));
+    this.swLo = Math.max(1, Math.min(nB - 1, nB - ri(c.swing[0], c.swing[1])));
     this.zone = { x: this.X(this.Z), w, c: st * 0.5 * c.u, born: this.time };
     this.L = null;
     this.landX = null;
@@ -232,7 +491,7 @@ export class MathMode extends Journey {
     } else if (mode === 'estimate') {
       this.phase = 'estimate';
       this.keyMark = null;
-      this.app.hint(`Wo liegt die ${fmt(this.Z)}? Tippe auf den Zahlenstrahl. (Tastatur: ← → und Leertaste)`);
+      this.app.hint(`Wo liegt die ${fmt(this.Z)}? Tippe auf den Zahlenstrahl – die Fahne fliegt hin. (Tastatur: ← → und Leertaste)`);
     } else {
       this.phase = 'aim';
     }
@@ -246,22 +505,32 @@ export class MathMode extends Journey {
     n = clamp(Math.round(n / c.step) * c.step, 0, this.R);
     const ok = Math.abs(n - this.Z) <= c.est;
     this.ests++;
-    this.estMark = { n, ok, t: this.time };
+    // die Fahne fliegt von dort, wo sie gerade schwebt, zur getippten Stelle
+    const [fx, fy] = this.estHover(this.cam);
+    this.estMark = { n, ok, t: this.time, fx, fy, fh: this.hoverFh(this.cam), told: false };
     this.keyMark = null;
     this.showTarget = true;
-    this.zone.born = this.time;
+    this.zone.born = this.time + EST_FLY;
     a.hint('');
-    if (ok) {
+    a.sound.click();
+    this.phase = 'estDone';
+    this.phaseT = 0;
+    this.updateHud(true);
+  }
+
+  // Fahne ist gelandet: echte Stelle zeigen, Punkt vergeben
+  estReveal() {
+    const a = this.app, m = this.estMark;
+    m.told = true;
+    if (m.ok) {
       this.estOk++;
       this.score += 1;
       a.sound.good();
       a.popup('Gut geschätzt!', `+1 · die ${fmt(this.Z)} ist jetzt markiert`, 'gold');
     } else {
       a.sound.bad();
-      a.popup(`Die ${fmt(this.Z)} liegt hier`, `dein Tipp: ${fmt(n)}`, 'plain');
+      a.popup(`Die ${fmt(this.Z)} liegt hier`, `dein Tipp: ${fmt(m.n)}`, 'plain');
     }
-    this.phase = 'estDone';
-    this.phaseT = 0;
     this.updateHud(true);
   }
 
@@ -296,7 +565,7 @@ export class MathMode extends Journey {
     }
     if (k === 'del') this.input = this.input.slice(0, -1);
     else if (k === 'ok') return this.submit();
-    else if (/^\d$/.test(k) && this.input.length < 5) this.input = (this.input === '0' ? '' : this.input) + k;
+    else if (/^\d$/.test(k) && this.input.length < 7) this.input = (this.input === '0' ? '' : this.input) + k;
     this.renderInput();
   }
 
@@ -400,6 +669,10 @@ export class MathMode extends Journey {
         a.sound.hit(8);
         a.popup('Treffer!', `gelandet bei ${fmt(L)} · +1`, 'red');
       }
+      if (this.stage() && this.stage().finale) {
+        this.launchFirework(x, diff === 0);
+        if (diff === 0) setTimeout(() => this.phase !== 'over' && this.launchFirework(x + 1.5, false), 260);
+      }
       const B = Math.abs(L - this.S);
       const arc = { from: this.S, to: L, cur: true, label: `${L >= this.S ? '+' : '−'}${fmt(B)}`, born: this.time };
       this.arcs.push(arc);
@@ -439,11 +712,15 @@ export class MathMode extends Journey {
 
   arrive() {
     this.count++;
+    this.total++;
     this.S = this.L;
     for (const arc of this.arcs) arc.cur = false;
     if (this.arcs.length > 3) this.arcs.shift();
     this.updateHud(true);
-    if (this.count >= this.goal) return this.over();
+    if (this.count >= this.goal) {
+      if (!this.trip) return this.over();
+      return this.stage().finale ? this.finaleEnd() : this.nextStage();
+    }
     this.newRound();
   }
 
@@ -482,8 +759,12 @@ export class MathMode extends Journey {
 
   // ---------- Ablauf ----------
   preUpdate(dt) {
+    if (this.phase === 'stage') this.stageUpdate();
+    if (this.phase === 'celebrate') this.celebrateUpdate();
+    this.updateFireworks(dt);
     if (this.phase === 'intro' && this.phaseT > 1.2) { this.phaseT = 0; this.newRound(); }
-    if (this.phase === 'estDone' && this.phaseT > 1.4) { this.phase = 'aim'; this.phaseT = 0; }
+    if (this.phase === 'estDone' && this.estMark && !this.estMark.told && this.phaseT >= EST_FLY) this.estReveal();
+    if (this.phase === 'estDone' && this.phaseT > EST_FLY + 1.4) { this.phase = 'aim'; this.phaseT = 0; }
     if (this.phase === 'landedTask' && this.phaseT > 0.9) { this.phase = 'task'; this.phaseT = 0; this.openPanel('task'); }
     if (this.split) this.split.t += dt;
   }
@@ -493,12 +774,24 @@ export class MathMode extends Journey {
     return h === 'full' ? 1 : h === 'part' ? 0.35 : 0;
   }
 
-  // Sprungweite beim Loslassen: zählt beim Halten gleichmäßig hoch, mit einem Schritt beginnend.
-  // Über das Ende des Strahls hinaus geht es nur wenige Schritte.
+  // Sprungweite beim Loslassen: zählt beim Halten gleichmäßig hoch, mit einem Schritt beginnend,
+  // bis zum oberen Ende des Bands, dann wieder runter zum unteren Ende, wieder hoch und so fort.
+  // Jede Zahl steht gleich lang da, die Wendezahlen einmal pro Runde.
   countNow() {
     const c = this.cfg;
-    const maxSteps = Math.round(this.space(this.face) / c.step) + 3;
-    const steps = Math.min(maxSteps, 1 + Math.floor(this.hold * c.rate));
+    const hi = this.swHi || Math.round(this.space(this.face) / c.step) + 3;
+    const lo = Math.min(this.swLo || 1, hi);
+    const x = this.hold * c.rate;
+    let steps;
+    if (x < hi) steps = 1 + Math.floor(x);
+    else {
+      const D = hi - lo;
+      if (D <= 0) steps = hi;
+      else {
+        const u = (x - hi) % (2 * D);
+        steps = u < D ? hi - 1 - Math.floor(u) : lo + 1 + Math.floor(u - D);
+      }
+    }
     return steps * c.step;
   }
 
@@ -521,8 +814,8 @@ export class MathMode extends Journey {
   drawFrac() { return this.holding ? clamp(0.12 + (0.88 * this.countNow()) / (this.cfg.maxJ * 1.1), 0, 1) : 0; }
   aimHint() {
     return this.st.help === 'count'
-      ? 'Gedrückt halten: Die Weite zählt hoch. Bei der richtigen Zahl loslassen. (Leertaste geht auch)'
-      : 'Gedrückt halten: Je länger, desto weiter fliegt der Pfeil. Loslassen schießt. (Leertaste geht auch)';
+      ? 'Gedrückt halten: Die Weite zählt hoch und wieder runter. Bei der richtigen Zahl loslassen. (Leertaste geht auch)'
+      : 'Gedrückt halten: Der Bogen spannt sich mehr und wieder weniger. Im richtigen Moment loslassen. (Leertaste geht auch)';
   }
 
   shoot() {
@@ -544,6 +837,8 @@ export class MathMode extends Journey {
 
   // Zahl über dem Schützen: läuft beim Spannen mit, bleibt nach dem Schuss kurz stehen
   drawTop(ctx, cam) {
+    this.drawFireworks(ctx, cam);
+    this.drawEstimate(ctx, cam);
     if (this.st.help !== 'count') return;
     let n = null, alpha = 1;
     if (this.phase === 'aim' && this.holding) n = this.countNow();
@@ -623,7 +918,7 @@ export class MathMode extends Journey {
     const nx = $('#r-next');
     nx.hidden = false;
     nx.textContent = 'Einstellungen';
-    nx.onclick = () => { a.sound.click(); a.toMenu(); $('#btn-math').click(); };
+    nx.onclick = () => { a.sound.click(); a.openFree(); };
     const ag = $('#r-again');
     ag.textContent = 'Nochmal';
     ag.onclick = () => { a.sound.click(); this.start({ ...this.st }); };
@@ -642,10 +937,14 @@ export class MathMode extends Journey {
     else if (this.phase === 'estimate') txt = `Wo liegt die ${fmt(this.Z)}?`;
     else if (this.Z != null) txt = `Triff die ${fmt(this.Z)}`;
     else txt = `Start bei ${fmt(this.S)}`;
-    const key = `${txt}|${this.score}|${this.count}`;
+    const st = this.stage();
+    const stTxt = st ? `${st.finale ? 'Großes Finale' : this.theme.name} · bis ${fmt(this.R)}` : '';
+    const key = `${txt}|${this.score}|${this.count}|${stTxt}`;
     if (!force && key === this.hudKey) return;
     this.hudKey = key;
     $('#m-task').textContent = txt;
+    const sp = $('#m-stage');
+    if (sp) { sp.hidden = !st; sp.textContent = stTxt; }
     $('#m-score').textContent = this.score;
     let html = '';
     for (let i = 0; i < this.goal; i++) html += `<span class="dot ${i < this.count ? 'used' : ''}"></span>`;
@@ -744,28 +1043,124 @@ export class MathMode extends Journey {
     if (mode === 'full') for (let n = Math.ceil(n0 / c.label) * c.label; n <= n1; n += c.label) labels.set(n, null);
     else if (mode === 'half') for (let n = Math.ceil(n0 / c.anchor) * c.anchor; n <= n1; n += c.anchor) labels.set(n, null);
     for (const [n] of this.revealed) if (n >= n0 - 1 && n <= n1 + 1) labels.set(n, 'land');
-    if (this.estMark) labels.set(this.estMark.n, this.estMark.ok ? 'estOk' : 'est');
+    if (this.estMark && this.estMark.told !== false) labels.set(this.estMark.n, this.estMark.ok ? 'estOk' : 'est');
     labels.set(this.S, 'start');
-    if (this.showTarget && this.Z != null) labels.set(this.Z, labels.get(this.Z) === 'land' ? 'hit' : 'target');
+    if (this.showTarget && this.Z != null && this.time >= this.zone.born) labels.set(this.Z, labels.get(this.Z) === 'land' ? 'hit' : 'target');
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const [n, kind] of labels) if (!kind) this.label(ctx, cam, n, n % c.strong === 0 ? fs * 1.12 : fs, n % c.strong === 0 ? 'strong' : null);
     for (const [n, kind] of labels) if (kind) this.label(ctx, cam, n, fs * 1.06, kind);
-    // Schätz-Markierung per Tastatur
-    if (this.phase === 'estimate' && this.keyMark != null) {
+    // Schätz-Markierung per Tastatur (die Fahne schwebt darüber)
+    if (this.phase === 'estimate' && this.keyMark != null) this.label(ctx, cam, this.keyMark, fs * 1.06, 'est');
+    ctx.restore();
+  }
+
+  // ---------- Schätzen: Fahne „Zielzahl?“ ----------
+  // Größe der schwebenden Fahne (Pixel, Höhe des Tuchs)
+  hoverFh(cam) { return clamp(Math.min(cam.W, cam.H) * 0.075, 30, 54); }
+  // Fahne beim Planen auf dem Strahl (kleiner, Stange kürzer als bei der echten Zielfahne)
+  plantFh(cam) { return Math.max(18, cam.s * 0.65); }
+
+  // Wo die Fahne schwebt (Weltkoordinaten, Fuß der Stange): über dem Strahl vor dem Schützen,
+  // leicht pendelnd; mit den Pfeiltasten direkt über der gewählten Stelle
+  estHover(cam) {
+    if (this.keyMark != null) {
       const [x, y] = this.LP(this.keyMark);
-      const sx = cam.sx(x), sy = cam.sy(y);
-      ctx.fillStyle = '#2f9fe0';
-      ctx.beginPath(); ctx.moveTo(sx, sy - 4); ctx.lineTo(sx - 9, sy - 20); ctx.lineTo(sx + 9, sy - 20); ctx.closePath(); ctx.fill();
-      this.label(ctx, cam, this.keyMark, fs * 1.06, 'est');
+      return [x, y + 0.5 + (6 + Math.sin(this.time * 3) * 3) / cam.s];
     }
-    // Schätzen: pulsierender Hinweis über dem Strahl
-    if (this.phase === 'estimate' && this.keyMark == null) {
-      ctx.fillStyle = `rgba(255,255,255,${0.5 + 0.3 * Math.sin(this.time * 4)})`;
-      const [x, y] = this.LP(clamp(this.S + this.face * c.dot * 2, 0, R));
-      ctx.font = `800 ${Math.round(fs * 0.95)}px ${FONT}`;
-      ctx.fillText('Tippe auf den Strahl', cam.sx(x), cam.sy(y) - fs * 2.2);
+    const W = cam.W, H = cam.H;
+    const ax = clamp(cam.sx(this.ax), 0, W);
+    const sx = (this.face > 0 ? (ax + W) / 2 : ax / 2) + Math.sin(this.time * 0.8) * W * 0.05;
+    const sy = H * 0.32 + Math.sin(this.time * 2.2) * 6;
+    return [cam.wx(sx), cam.y + (cam.H * cam.gy - sy) / cam.s];
+  }
+
+  drawEstimate(ctx, cam) {
+    if (this.st.target !== 'estimate' || this.Z == null) return;
+    const txt = `${fmt(this.Z)}?`;
+    if (this.phase === 'estimate') {
+      const fh = this.hoverFh(cam);
+      const [x, y] = this.estHover(cam);
+      const bx = cam.sx(x), by = cam.sy(y);
+      // erst einblenden, wenn der Name der Landschaft verschwunden ist
+      const fadeIn = clamp((this.time - (this.quietUntil || 0)) / 0.4, 0, 1);
+      if (fadeIn <= 0) return;
+      ctx.save();
+      ctx.globalAlpha = fadeIn;
+      this.bigFlag(ctx, bx, by, fh, fh * 2.3, txt, '#ffc428', '#2a2000', fadeIn);
+      // Hinweis: nach unten auf den Strahl tippen
+      if (this.keyMark == null) {
+        const b = Math.abs(Math.sin(this.time * 3.2)) * fh * 0.22;
+        ctx.save();
+        ctx.fillStyle = '#ffc428';
+        ctx.strokeStyle = 'rgba(42,32,0,0.55)';
+        ctx.lineWidth = 2;
+        ctx.lineJoin = 'round';
+        for (let i = 0; i < 2; i++) {
+          const yy = by + fh * (0.35 + i * 0.5) + b;
+          const w = fh * 0.42;
+          ctx.beginPath(); ctx.moveTo(bx - w, yy); ctx.lineTo(bx, yy + w * 0.75); ctx.lineTo(bx + w, yy); ctx.lineTo(bx + w * 0.62, yy - w * 0.28); ctx.lineTo(bx, yy + w * 0.2); ctx.lineTo(bx - w * 0.62, yy - w * 0.28); ctx.closePath();
+          ctx.globalAlpha = (i ? 0.6 : 1) * fadeIn;
+          ctx.stroke(); ctx.fill();
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
     }
+    const m = this.estMark;
+    if (!m || this.phase === 'calc' || this.phase === 'calcDone') return;
+    // Flug von der Schwebestelle zur getippten Stelle, danach steht sie dort
+    const u = easeInOut(clamp((this.time - m.t) / EST_FLY, 0, 1));
+    const [lx, ly] = this.LP(m.n);
+    const x = lerp(m.fx, lx, u), y = lerp(m.fy, ly, u);
+    const fh = lerp(m.fh, this.plantFh(cam), u);
+    const pole = lerp(m.fh * 2.3, Math.max(fh + 6, cam.s * 1.2), u);
+    const landed = u >= 1;
+    const col = !landed ? '#ffc428' : m.ok ? '#46c878' : '#8a64d6';
+    const tc = !landed ? '#2a2000' : '#ffffff';
+    // nach dem Aufdecken etwas zurücknehmen, damit der Schuss im Blick bleibt
+    const alpha = this.phase === 'estDone' ? 1 : 0.8;
+    this.bigFlag(ctx, cam.sx(x), cam.sy(y), fh, pole, txt, col, tc, alpha);
+  }
+
+  // Fahne mit Stange, Fuß bei (bx, by) in Pixeln; fh: Höhe des Tuchs, pole: Länge der Stange
+  bigFlag(ctx, bx, by, fh, pole, txt, col, tc, alpha) {
+    const fx = this.face;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.lineCap = 'round';
+    ctx.font = `900 ${Math.round(fh * 0.66)}px ${FONT}`;
+    const fw = Math.max(fh * 1.7, ctx.measureText(txt).width + fh * 0.8);
+    const top = by - pole;
+    // Stange
+    ctx.strokeStyle = 'rgba(20,25,35,0.35)';
+    ctx.lineWidth = Math.max(3, fh * 0.12) + 2;
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx, top); ctx.stroke();
+    ctx.strokeStyle = '#f4f1ea';
+    ctx.lineWidth = Math.max(3, fh * 0.12);
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx, top); ctx.stroke();
+    // Tuch (weht leicht)
+    const wave = Math.sin(this.time * 4) * fh * 0.06;
+    const cloth = (dy) => {
+      ctx.beginPath();
+      ctx.moveTo(bx, top + dy);
+      ctx.quadraticCurveTo(bx + fx * fw * 0.5, top + dy + wave, bx + fx * fw, top + dy + wave * 0.5);
+      ctx.lineTo(bx + fx * fw, top + dy + fh + wave * 0.5);
+      ctx.quadraticCurveTo(bx + fx * fw * 0.5, top + dy + fh + wave, bx, top + dy + fh);
+      ctx.closePath();
+    };
+    ctx.fillStyle = 'rgba(20,25,35,0.22)';
+    cloth(3); ctx.fill();
+    ctx.fillStyle = col;
+    cloth(0); ctx.fill();
+    ctx.fillStyle = tc;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(txt, bx + (fx * fw) / 2, top + fh / 2 + wave * 0.7 + 1);
+    // Knauf
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(bx, top - 1, Math.max(2.5, fh * 0.09), 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
 

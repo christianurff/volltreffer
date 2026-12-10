@@ -5,9 +5,9 @@ import { buildScene } from './scene.js';
 import { Camera, renderWorld, drawBow, drawReticle, drawVignette, drawTarget, drawArrow3D } from './render.js';
 import { Sound } from './audio.js';
 import { clamp, lerp, easeInOut, easeOut } from './util.js';
-import { MathMode } from './mathmode.js';
+import { MathMode, TRIP_CAPS, tripRoute, fmtNum } from './mathmode.js';
 import { Journey } from './journey.js';
-import { FLAT_THEMES, PLAIN_THEME, ROUTE, OLD_ORDER, LAND_ORDER } from './flatthemes.js';
+import { FLAT_THEMES, PLAIN_THEME, ROUTE, OLD_ORDER, LAND_ORDER, FINALE_THEME } from './flatthemes.js';
 import { Cam2D, Terrain, WaterTerrain, drawWorld, drawArcher, Particles, vignette } from './flat.js';
 import { drawBoat, drawWaterFront } from './boats.js';
 
@@ -25,6 +25,7 @@ function defaults() {
     settings: { sound: true, ambient: true, arrowCam: true, sens: 1, aimHelp: 'auto', lives: 'auto', ghost: 'auto' },
     math: { range: 100, dir: 'fwd', flow: 'aim', help: 'count', theme: 0, labels: 'half', target: 'estimate', goal: 8 },
     journey: { best: 0, reached: 0, far: 0, done: 0 },
+    mathTrip: { reached: 0, cap: 1000, fin: {}, done: {}, best: 0 },
     v: 2,
   };
 }
@@ -33,7 +34,7 @@ function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
     if (s) {
-      const r = { ...d, ...s, settings: { ...d.settings, ...s.settings }, math: { ...d.math, ...s.math }, journey: { ...d.journey, ...s.journey } };
+      const r = { ...d, ...s, settings: { ...d.settings, ...s.settings }, math: { ...d.math, ...s.math }, journey: { ...d.journey, ...s.journey }, mathTrip: { ...d.mathTrip, ...s.mathTrip } };
       // ältere Speicherstände: Zielhilfe war ein Ein/Aus-Schalter
       if (typeof r.settings.aimHelp !== 'string') r.settings.aimHelp = r.settings.aimHelp ? 'on' : 'auto';
       // erste Fassung hatte 7 Landschaften in anderer Reihenfolge: auf die neue Route umrechnen
@@ -60,7 +61,7 @@ sound.on = store.settings.sound;
 sound.ambOn = store.settings.ambient;
 
 // ---------- UI-Helfer ----------
-const screens = ['menu', 'journeys', 'levels', 'settings', 'mathsetup', 'pause', 'result'];
+const screens = ['menu', 'journeys', 'levels', 'settings', 'mathtrip', 'mathsetup', 'pause', 'result'];
 function showScreen(id) {
   for (const s of screens) $('#' + s).hidden = s !== id;
 }
@@ -858,6 +859,7 @@ $('#set-reset').onclick = () => {
   store.best = {};
   store.mathBest = {};
   store.journey = { best: 0, reached: 0, far: 0, done: 0 };
+  store.mathTrip = { ...defaults().mathTrip, cap: store.mathTrip.cap };
   save();
   thumbsDone = false;
   b.textContent = 'Gelöscht';
@@ -872,6 +874,8 @@ const math = new MathMode({
   makeParticles, updateParticles,
   showScreen,
   toMenu,
+  openTrip: () => openTrip(),
+  openFree: () => { toMenu(); buildMathSetup(); showScreen('mathsetup'); },
   setMode: (m) => { app.mode = m; app.paused = false; },
 });
 
@@ -886,6 +890,102 @@ const journey = new Journey({
 });
 // Nur zum Testen: ?debug in der Adresse macht die Spielobjekte in der Konsole erreichbar
 if (location.search.includes('debug')) window.__vt = { journey, math, store };
+
+// ---------- Zahlenstrahl-Reise ----------
+function openTrip() { toMenu(); buildTrip(); showScreen('mathtrip'); }
+
+// Vorschaubild einer Station: Landschaft, Schütze und ein kleiner Zahlenstrahl 0 … bis
+function drawTripThumb(cv, st) {
+  const tctx = cv.getContext('2d');
+  const th = st.finale ? FINALE_THEME : FLAT_THEMES[st.land];
+  const tr = new Terrain(1234 + (st.finale ? 13 : st.land) * 77, { ampFn: () => 1.2 });
+  const cam = new Cam2D();
+  cam.W = 360; cam.H = 190; cam.s = 14; cam.gy = 0.72; cam.x = 12.8; cam.y = tr.h(12.8);
+  tctx.clearRect(0, 0, 360, 190);
+  drawWorld(tctx, cam, { theme: th, t: 4, terrain: tr, wind: 0 });
+  const xa = 1.6, xb = 23.8, R = st.range;
+  const P = (x) => [cam.sx(x), cam.sy(tr.h(x) + 0.06)];
+  // Linie
+  tctx.lineCap = 'round';
+  tctx.lineJoin = 'round';
+  for (const [col, w] of [['rgba(255,255,255,0.8)', 5], ['#2b2f3a', 2.4]]) {
+    tctx.strokeStyle = col;
+    tctx.lineWidth = w;
+    tctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const p = P(lerp(xa, xb, i / 40)); i ? tctx.lineTo(p[0], p[1]) : tctx.moveTo(p[0], p[1]); }
+    tctx.stroke();
+  }
+  // Punkte und drei Zahlen
+  for (let k = 0; k <= 10; k++) {
+    const p = P(lerp(xa, xb, k / 10));
+    tctx.fillStyle = '#ffffff';
+    tctx.strokeStyle = '#2b2f3a';
+    tctx.lineWidth = 1.4;
+    tctx.beginPath(); tctx.arc(p[0], p[1], k % 5 ? 2.4 : 3.6, 0, Math.PI * 2); tctx.fill(); tctx.stroke();
+  }
+  tctx.font = '800 12px ui-rounded, system-ui, sans-serif';
+  tctx.textAlign = 'center';
+  tctx.textBaseline = 'middle';
+  for (const k of [0, 5, 10]) {
+    const p = P(lerp(xa, xb, k / 10));
+    const txt = fmtNum((R * k) / 10);
+    const w = tctx.measureText(txt).width + 10;
+    tctx.fillStyle = 'rgba(255,252,244,0.95)';
+    tctx.beginPath();
+    if (tctx.roundRect) tctx.roundRect(p[0] - w / 2, p[1] + 9, w, 17, 8.5); else tctx.rect(p[0] - w / 2, p[1] + 9, w, 17);
+    tctx.fill();
+    tctx.fillStyle = '#2b2f3a';
+    tctx.fillText(txt, p[0], p[1] + 18);
+  }
+  // Feuerwerk über dem Finale
+  if (st.finale) {
+    [[90, 40, '#ffd23f'], [190, 28, '#5ad1ff'], [285, 46, '#ff8ad8']].forEach(([x, y, c]) => {
+      tctx.fillStyle = c;
+      for (let i = 0; i < 18; i++) {
+        const a = (i / 18) * Math.PI * 2;
+        tctx.globalAlpha = 0.9;
+        tctx.beginPath(); tctx.arc(x + Math.cos(a) * 20, y + Math.sin(a) * 20, 2, 0, Math.PI * 2); tctx.fill();
+      }
+      tctx.globalAlpha = 1;
+    });
+  }
+  drawArcher(tctx, cam, { x: xa + 0.2, y: tr.h(xa + 0.2), face: 1, ang: 0.6, draw: 0.5, t: 3, arrow: true, mood: 'idle', outfit: th.outfit });
+}
+
+function buildTrip() {
+  const t = store.mathTrip;
+  if (!TRIP_CAPS.includes(t.cap)) t.cap = 1000;
+  const capBox = $('#mt-cap');
+  capBox.innerHTML = TRIP_CAPS.map((c) => `<button class="seg ${t.cap === c ? 'on' : ''}" data-v="${c}">bis ${c >= 1000000 ? '1 Million' : fmtNum(c)}</button>`).join('');
+  capBox.querySelectorAll('.seg').forEach((b) => {
+    b.onclick = () => { sound.click(); t.cap = +b.dataset.v; save(); buildTrip(); };
+  });
+  const route = tripRoute(t.cap);
+  // offen: schon erreicht oder Einstieg in einen Zahlenraum; das Finale erst am Ende der Reise
+  const open = (st) => (st.finale ? !!t.fin[t.cap] : st.idx <= (t.reached || 0) || st.entry);
+  // weiter dort, wo man zuletzt war (die am weitesten erreichte Station)
+  let cur = 0;
+  route.forEach((st, pos) => { if (st.finale ? t.fin[t.cap] : st.idx <= (t.reached || 0)) cur = pos; });
+  const grid = $('#mt-grid');
+  grid.innerHTML = '';
+  route.forEach((st, pos) => {
+    const th = st.finale ? FINALE_THEME : FLAT_THEMES[st.land];
+    const ok = open(st);
+    const card = document.createElement('div');
+    card.className = `lcard jcard mtcard${st.finale ? ' finale' : ''}${ok ? '' : ' locked'}${pos === cur && pos > 0 ? ' current' : ''}`;
+    const name = st.finale ? 'Großes Finale' : `${pos + 1}. ${th.name}`;
+    card.innerHTML = `<canvas class="thumb" width="360" height="190"></canvas><div class="lc-body"><div class="lc-name">${name}</div><span class="mt-range">bis ${st.range >= 1000000 ? '1 Million' : fmtNum(st.range)}</span><div class="lc-mood">${st.what}</div>${ok ? '<button class="btn small primary j-go">Los</button>' : `<div class="j-lock">${st.finale ? 'Am Ende der Reise' : 'Erreichst du auf der Reise'}</div>`}</div>`;
+    grid.appendChild(card);
+    drawTripThumb(card.querySelector('canvas'), st);
+    const b = card.querySelector('.j-go');
+    if (b) b.onclick = () => { sound.unlock(); sound.click(); math.startTrip(t.cap, pos); };
+  });
+  const go = $('#mt-go');
+  go.textContent = cur > 0 ? `Weiter: ${route[cur].finale ? 'Großes Finale' : FLAT_THEMES[route[cur].land].name}` : 'Reise starten';
+  go.onclick = () => { sound.unlock(); sound.click(); math.startTrip(t.cap, cur); };
+  const done = t.done[t.cap] || 0;
+  $('#mt-best').textContent = (t.best ? `Bestwert ${t.best}` : 'Noch kein Bestwert') + (done ? ` · ${done}× geschafft` : '');
+}
 
 function buildMathSetup() {
   const m = store.math;
@@ -927,9 +1027,12 @@ $('#btn-play').onclick = () => { sound.unlock(); sound.click(); journey.start(0)
 $('#btn-lands').onclick = () => { sound.unlock(); sound.click(); buildJourneys(); showScreen('journeys'); };
 $('#btn-levels').onclick = () => { sound.unlock(); sound.click(); buildLevels(); showScreen('levels'); };
 $('#btn-settings').onclick = () => { sound.unlock(); sound.click(); showScreen('settings'); };
-$('#btn-math').onclick = () => { sound.unlock(); sound.click(); buildMathSetup(); showScreen('mathsetup'); };
+$('#btn-math').onclick = () => { sound.unlock(); sound.click(); buildTrip(); showScreen('mathtrip'); };
 $('#ms-start').onclick = () => { sound.unlock(); sound.click(); math.start({ ...store.math }); };
 document.querySelectorAll('.btn-back').forEach((b) => (b.onclick = () => { sound.click(); showScreen('menu'); }));
+// Freies Üben gehört zur Reise: zurück dorthin
+$('#mathsetup .btn-back').onclick = () => { sound.click(); buildTrip(); showScreen('mathtrip'); };
+$('#mt-free').onclick = () => { sound.click(); buildMathSetup(); showScreen('mathsetup'); };
 
 function pause() {
   if (app.mode === 'menu' || app.paused) return;
@@ -955,7 +1058,7 @@ $('#p-restart').onclick = () => {
   sound.click();
   if (app.mode === 'classic') startStage(G.stageIdx);
   else if (app.mode === 'journey') journey.start(journey.startLand);
-  else math.start({ ...store.math });
+  else math.restart();
 };
 $('#p-menu').onclick = () => { sound.click(); toMenu(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });

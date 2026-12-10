@@ -61,7 +61,7 @@
 
     <!-- HUD Rechenmodus -->
     <div id="mhud" class="hud" hidden>
-      <div class="hud-l"><div class="pill task" id="m-task"></div></div>
+      <div class="hud-l"><div class="pill task" id="m-task"></div><div class="pill small" id="m-stage" hidden></div></div>
       <div class="hud-c"><div id="m-arrows" class="dots"></div></div>
       <div class="hud-r">
         <div class="pill score"><span id="m-score">0</span><small>Punkte</small></div>
@@ -160,15 +160,30 @@
       </div>
     </section>
 
+    <!-- Zahlenstrahl-Reise -->
+    <section id="mathtrip" class="screen panel-screen" hidden>
+      <header class="sheader">
+        <button class="btn-back round" aria-label="Zurück">‹</button>
+        <h2>Zahlenstrahl-Reise</h2>
+        <div id="mt-best" class="pill"></div>
+      </header>
+      <div class="card ms-card mt-card">
+        <p class="ms-intro">Station für Station durch die Landschaften: vom Zahlenstrahl bis 20 bis zu den ganz großen Zahlen. In jedem Zahlenraum erst <b>Zahlen finden</b>, dann <b>schätzen</b>, dann <b>vor und zurück</b> und <b>rechnen</b>. Am Ende wartet das <b>Große Finale</b> mit Feuerwerk.</p>
+        <div class="ms-group"><div class="ms-label">Wie weit soll die Reise gehen?</div><div class="segs" id="mt-cap"></div></div>
+        <div class="ms-foot"><button class="btn" id="mt-free">Freies Üben mit allen Einstellungen</button><button class="btn primary" id="mt-go">Reise starten</button></div>
+      </div>
+      <div id="mt-grid" class="level-grid"></div>
+    </section>
+
     <!-- Rechenmodus-Einstellungen -->
     <section id="mathsetup" class="screen panel-screen" hidden>
       <header class="sheader">
         <button class="btn-back round" aria-label="Zurück">‹</button>
-        <h2>Rechnen am Zahlenstrahl</h2>
+        <h2>Freies Üben am Zahlenstrahl</h2>
         <div></div>
       </header>
       <div class="card ms-card">
-        <p class="ms-intro">Der Zahlenstrahl liegt quer durch die Landschaft. Triff die Zielzahl – erst nach einem Treffer läuft dein Schütze hin und schießt von dort weiter. Der Bogen zeigt schon in die richtige Richtung: <b>Halten</b> zählt die Weite Zahl für Zahl hoch, <b>Loslassen</b> schießt genau so weit. Wo ein Pfeil landet, erscheint die Zahl. <b>Halbleer:</b> nur Punkte und wenige Zahlen. <b>Erst schätzen:</b> Tippe vorher, wo die Zielzahl liegt – nah dran gibt einen Bonuspunkt. Der Flug ist der <b>Bogen am Rechenstrich</b>: Startzahl ± Bogenlänge = Landezahl.</p>
+        <p class="ms-intro">Der Zahlenstrahl liegt quer durch die Landschaft. Triff die Zielzahl – erst nach einem Treffer läuft dein Schütze hin und schießt von dort weiter. Der Bogen zeigt schon in die richtige Richtung: <b>Halten</b> zählt die Weite Zahl für Zahl hoch und wieder herunter, immer wieder, <b>Loslassen</b> schießt genau so weit. Wo ein Pfeil landet, erscheint die Zahl. <b>Halbleer:</b> nur Punkte und wenige Zahlen. <b>Erst schätzen:</b> Tippe vorher, wo die Zielzahl liegt – nah dran gibt einen Bonuspunkt. Der Flug ist der <b>Bogen am Rechenstrich</b>: Startzahl ± Bogenlänge = Landezahl.</p>
         <div class="ms-group"><div class="ms-label">Zahlenraum</div><div class="segs" id="ms-range"></div></div>
         <div class="ms-group"><div class="ms-label">Richtung</div><div class="segs" id="ms-dir"></div></div>
         <div class="ms-group"><div class="ms-label">Beschriftung</div><div class="segs" id="ms-labels"></div></div>

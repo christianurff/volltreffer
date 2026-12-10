@@ -480,6 +480,12 @@ input[type='range'] { accent-color: var(--accent); width: 180px; }
 .heart.inf { font-size: 20px; white-space: nowrap; }
 .practice { font-size: 13px; font-weight: 900; letter-spacing: 0.02em; color: #fff; background: rgba(20, 30, 40, 0.32); border-radius: 999px; padding: 5px 11px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 .jcard .lc-body { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.mt-card { margin-bottom: 16px; }
+.mt-card .ms-foot { flex-wrap: wrap; }
+.mtcard .lc-mood { margin-bottom: 0; }
+.mtcard .mt-range { font-size: 13px; font-weight: 800; color: #fff; background: #3a4252; border-radius: 999px; padding: 3px 10px; }
+.mtcard.finale .mt-range { background: #6a4fd0; }
+.mtcard.current { outline: 3px solid #ff7a2f; outline-offset: -3px; }
 .jcard .j-go { margin-top: 6px; }
 .j-lock { font-size: 13px; opacity: 0.7; margin-top: 6px; }
 .j-lock::before {

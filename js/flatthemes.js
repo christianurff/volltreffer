@@ -379,6 +379,37 @@ export const SUNSET_THEME = {
 // Alle Abschnitte der Wanderung: Landschaften, dann das Wasser
 export const ROUTE = [...FLAT_THEMES, WATER_THEME];
 
+// Großes Finale der Zahlenstrahl-Reise: Bergwiese bei Nacht, mit Feuerwerk über dem Strahl
+export const FINALE_THEME = {
+  ...BY_ID.wiese,
+  id: 'finale',
+  outfit: 'bommel',
+  name: 'Großes Finale',
+  mood: 'Feuerwerk über dem Zahlenstrahl',
+  night: true,
+  sky: [[0, '#0f1736'], [0.55, '#272c5e'], [1, '#4b3d74']],
+  sun: null,
+  moon: { x: 0.82, y: 0.15, r: 0.03, color: '#f8f3df', glow: '#b8c4f0', glowA: 0.35 },
+  stars: 160,
+  clouds: { n: 0 },
+  birds: null,
+  layers: [
+    { kind: 'peaks', base: 0.6, amp: 0.36, scale: 0.55, par: 0.03, color: '#39426e', snow: '#8d95c4', snowAt: 0.62, seed: 1 },
+    { kind: 'peaks', base: 0.63, amp: 0.22, scale: 0.4, par: 0.07, color: '#2f3a62', snow: '#7c86b6', snowAt: 0.7, seed: 2 },
+    { kind: 'hills', base: 0.66, amp: 0.08, scale: 0.6, par: 0.15, color: '#26365a', trees: { kind: 'pine', color: '#213050', size: 0.045, density: 0.85, spacing: 0.5 }, seed: 3 },
+    { kind: 'hills', base: 0.7, amp: 0.07, scale: 0.45, par: 0.3, color: '#22384a', trees: { kind: 'pine', color: '#1c3042', size: 0.06, density: 0.55, spacing: 0.6 }, seed: 4 },
+  ],
+  ground: { top: '#3d6a55', bottom: '#264536', rim: '#5d8f72', amp: 1 },
+  deco: [
+    { kind: 'grass', p: 0.45, color: '#2f5a43' },
+    { kind: 'lantern', p: 0.03, color: '#ffd68a' },
+    { kind: 'pine', p: 0.06, color: '#1d3a2b', color2: '#183124' },
+    { kind: 'sparkle', p: 0.12, color: '#fff3c4' },
+  ],
+  particles: { type: 'none' },
+  ambient: 'night',
+};
+
 // Ruhiger Hintergrund für den Zahlenstrahl: hell, fast ohne Landschaft
 export const PLAIN_THEME = {
   id: 'schlicht',

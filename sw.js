@@ -1,6 +1,6 @@
 // Service Worker: Netzwerk zuerst, Cache als Rückfall – so kommen Updates sofort an
 // und das Spiel läuft trotzdem offline.
-const CACHE = 'volltreffer-v8';
+const CACHE = 'volltreffer-v9';
 const FILES = [
   './',
   './index.html',

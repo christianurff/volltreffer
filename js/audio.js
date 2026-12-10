@@ -181,6 +181,16 @@ export class Sound {
     });
   }
 
+  // Feuerwerk (Finale der Zahlenstrahl-Reise): Pfeifen beim Aufsteigen, Knall beim Zerplatzen
+  rocket() {
+    this.tone({ f: 700, f2: 1900, dur: 0.7, type: 'sine', gain: 0.035, attack: 0.05 });
+    this.noise({ dur: 0.6, type: 'bandpass', f: 2500, f2: 4200, q: 6, gain: 0.05, attack: 0.05 });
+  }
+  bang() {
+    this.noise({ dur: 0.5, type: 'lowpass', f: 1600, f2: 120, gain: 0.32, attack: 0.003 });
+    this.noise({ dur: 0.9, type: 'highpass', f: 3500, f2: 5000, gain: 0.05, attack: 0.05, at: 0.08 });
+  }
+
   // ---------- Urlaub am Strand ----------
   bell() {
     this.tone({ f: 1568, dur: 0.6, type: 'sine', gain: 0.1 });
